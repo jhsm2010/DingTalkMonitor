@@ -16,6 +16,9 @@
 - 监测对象、弹窗提醒、自动打印、群文件下载各自独立成页，按会话逐项勾选
 - 监测对象页默认从左侧目录隐藏（日常用弹窗 / 打印 / 下载就够），需要时在「启动与守护」里打开「在左侧显示监测对象」
 - 刷新列表后所有群聊与单聊默认全部处于监测状态；手动取消过的会话会被记住，不会被刷新重置
+- 新会话自动纳入：后台每 5 分钟静默拉一次会话列表，钉钉里新建的群或单聊会自动出现在监测列表并默认开启监测（数量变化时才会提示一次）
+- 多组织授权：同一个钉钉账号可以授权多个组织，各自独立拉会话与监测；「钉钉授权」页列出全部已授权组织，可逐个开关，关掉的组织不再读取消息
+- 勾选记忆：勾过的会话单独存一份记忆（`selection.json`），退出授权、重新扫码、更换账号后都会按记忆恢复勾选，不用重新点一遍
 - 未登录授权时，监测对象 / 弹窗提醒 / 自动打印 / 群文件下载一律遮蔽，只显示「请先登录授权」和「去登录」，概览统计显示「—」，不会露出上一个账号的数据
 - 开机自启（注册表 Run 键）、守护计划任务（登录启动，异常退出 1 分钟后重试）
 - 钉钉授权全在窗口内完成：进入授权页自动生成二维码，手机扫码即登录；已登录时只保留「退出授权 / 更换授权」，全程不弹命令行
@@ -33,7 +36,7 @@
 | `print-pdf.ps1` | PDF 渲染成位图后打印 |
 | `print-image.ps1` | 图片打印，支持多页 TIFF / GIF 帧 / webp 兜底 |
 | `print-office.ps1` | Office 文档经 WPS COM 打印 |
-| `sync-targets.ps1` | 拉取群与会话列表，写入 settings.json |
+| `sync-targets.ps1` | 按已授权组织拉取群与会话列表，写入 settings.json |
 | `build/app.ico` | 应用与托盘图标 |
 
 ## 依赖
@@ -56,7 +59,8 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 
 `%LOCALAPPDATA%\DingTalkMonitor\`
 
-- `scripts\settings.json` 配置（printer / printExt / downloadExt / downloadDir / targets / theme / capabilities / lastView）
+- `scripts\settings.json` 配置（printer / printExt / downloadExt / downloadDir / targets / orgs / theme / capabilities / lastView）
+- `scripts\selection.json` 勾选记忆（退出授权、换账号后据此恢复）
 - `scripts\watch.log` 监测日志
 - `host.log` 宿主日志
 - `ui\index.html` 释放出的界面

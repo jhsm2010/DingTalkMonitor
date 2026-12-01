@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.0.0";
+    const string Version = "1.1.0";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -108,6 +108,7 @@ static class Program
         Thread authLoop = new Thread(AuthWatchLoop);
         authLoop.IsBackground = true;
         authLoop.Start();
+        StartAutoTargetsTimer();
 
         bool startHidden = args.Length > 0 && args[0].ToLower() == "hidden";
         if (startHidden)
@@ -1027,7 +1028,12 @@ static class Program
         if (msg.ContainsKey("downloadExt") && msg["downloadExt"] != null) s["downloadExt"] = msg["downloadExt"];
         if (msg.ContainsKey("downloadDir") && msg["downloadDir"] != null) s["downloadDir"] = msg["downloadDir"];
         if (msg.ContainsKey("showTargetsNav") && msg["showTargetsNav"] != null) s["showTargetsNav"] = msg["showTargetsNav"];
-        if (msg.ContainsKey("targets") && msg["targets"] != null) s["targets"] = msg["targets"];
+        if (msg.ContainsKey("targets") && msg["targets"] != null)
+        {
+            s["targets"] = msg["targets"];
+            SaveSelectionMemory(msg["targets"]);
+        }
+        if (msg.ContainsKey("orgs") && msg["orgs"] != null) s["orgs"] = msg["orgs"];
         if (msg.ContainsKey("minimizeToTray") && msg["minimizeToTray"] != null) s["minimizeToTray"] = msg["minimizeToTray"];
         if (msg.ContainsKey("capabilities") && msg["capabilities"] != null)
         {
@@ -1197,6 +1203,67 @@ static class Program
         catch (Exception ex) { Log("dws run failed: " + ex.Message); return ""; }
     }
 
+    // Settings arrays come back as object[] from JSON parsing, ArrayList from the UI bridge.
+    static IEnumerable<object> AsObjects(object o)
+    {
+        System.Collections.ArrayList l = o as System.Collections.ArrayList;
+        if (l != null) return l.ToArray();
+        object[] a = o as object[];
+        if (a != null) return a;
+        return new object[0];
+    }
+
+    // Every organization authorized on this machine, each with its own on/off switch.
+    static List<object> ReadOrgs()
+    {
+        List<object> list = new List<object>();
+        try
+        {
+            Dictionary<string, object> saved = new Dictionary<string, object>();
+            Dictionary<string, object> s = ReadSettings();
+            if (s.ContainsKey("orgs"))
+            {
+                foreach (object o in AsObjects(s["orgs"]))
+                {
+                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                    if (d == null || !d.ContainsKey("profile")) continue;
+                    saved[Convert.ToString(d["profile"])] = d.ContainsKey("enabled") ? d["enabled"] : (object)true;
+                }
+            }
+            int code;
+            string outp = RunDws("profile list --format json", 25000, out code);
+            if (string.IsNullOrWhiteSpace(outp)) return list;
+            int st = outp.IndexOf('{');
+            int ed = outp.LastIndexOf('}');
+            if (st < 0 || ed <= st) return list;
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            ser.MaxJsonLength = 4 * 1024 * 1024;
+            Dictionary<string, object> d2 = ser.Deserialize<Dictionary<string, object>>(outp.Substring(st, ed - st + 1));
+            if (d2 == null || !d2.ContainsKey("profiles")) return list;
+            foreach (object o in AsObjects(d2["profiles"]))
+            {
+                Dictionary<string, object> p = o as Dictionary<string, object>;
+                if (p == null) continue;
+                string prof = p.ContainsKey("profile") ? Convert.ToString(p["profile"]) : "";
+                if (string.IsNullOrEmpty(prof)) continue;
+                bool active = !p.ContainsKey("status") || Convert.ToString(p["status"]) == "active";
+                Dictionary<string, object> row = new Dictionary<string, object>();
+                row["profile"] = prof;
+                row["corpId"] = p.ContainsKey("corpId") ? p["corpId"] : "";
+                row["corpName"] = p.ContainsKey("corpName") ? p["corpName"] : "";
+                row["userName"] = p.ContainsKey("userName") ? p["userName"] : "";
+                row["userId"] = p.ContainsKey("userId") ? p["userId"] : "";
+                row["active"] = active;
+                row["isCurrent"] = p.ContainsKey("isCurrent") ? p["isCurrent"] : false;
+                row["enabled"] = saved.ContainsKey(prof) ? saved[prof] : (object)true;
+                row["expiresAt"] = p.ContainsKey("expiresAt") ? p["expiresAt"] : "";
+                list.Add(row);
+            }
+        }
+        catch (Exception ex) { Log("read orgs failed: " + ex.Message); }
+        return list;
+    }
+
     static Dictionary<string, object> ReadAuthState()
     {
         Dictionary<string, object> a = new Dictionary<string, object>();
@@ -1223,6 +1290,7 @@ static class Program
             a["refreshExpired"] = !refreshValid;
             a["message"] = Convert.ToBoolean(a["authenticated"]) ? "已登录" : (refreshValid ? "访问令牌即将自动续期" : "续期令牌已过期，需要重新扫码");
             if (tokenValid && !refreshValid) a["message"] = "访问令牌有效，但续期令牌已过期";
+            try { a["orgs"] = ReadOrgs(); } catch { a["orgs"] = new List<object>(); }
             // Cache the account name so downloads can be filed under it; never used for anything else.
             try
             {
@@ -1470,6 +1538,48 @@ static class Program
 
     // Signing out must leave nothing behind that the next account could read:
     // drop the monitored conversations, the cached account name and per-conversation cursors.
+    // ---------- selection memory ----------
+    // The checked state of every conversation survives logout and re-login, so a fresh QR scan
+    // puts the same conversations back to work without ticking them again.
+    static string SelectionPath() { return Path.Combine(scriptDir, "selection.json"); }
+
+    static void SaveSelectionMemory(object targets)
+    {
+        try
+        {
+            System.Collections.ArrayList arr = targets as System.Collections.ArrayList;
+            if (arr == null)
+            {
+                object[] plain = targets as object[];
+                if (plain != null) arr = new System.Collections.ArrayList(plain);
+            }
+            if (arr == null) return;
+            if (arr.Count == 0) return;   // never wipe the memory just because a list came back empty
+            Dictionary<string, object> mem = new Dictionary<string, object>();
+            foreach (object o in arr)
+            {
+                Dictionary<string, object> t = o as Dictionary<string, object>;
+                if (t == null || !t.ContainsKey("id")) continue;
+                string id = Convert.ToString(t["id"]);
+                if (string.IsNullOrEmpty(id)) continue;
+                string prof = t.ContainsKey("profile") && t["profile"] != null ? Convert.ToString(t["profile"]) : "";
+                string key = string.IsNullOrEmpty(prof) ? id : prof + "::" + id;
+                Dictionary<string, object> e = new Dictionary<string, object>();
+                e["name"] = t.ContainsKey("name") ? t["name"] : "";
+                e["kind"] = t.ContainsKey("kind") ? t["kind"] : "group";
+                e["monitor"] = t.ContainsKey("monitor") ? t["monitor"] : true;
+                e["popup"] = t.ContainsKey("popup") ? t["popup"] : false;
+                e["print"] = t.ContainsKey("print") ? t["print"] : false;
+                e["download"] = t.ContainsKey("download") ? t["download"] : false;
+                mem[key] = e;
+            }
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            ser.MaxJsonLength = 8 * 1024 * 1024;
+            File.WriteAllText(SelectionPath(), ser.Serialize(mem), new UTF8Encoding(false));
+        }
+        catch (Exception ex) { Log("save selection failed: " + ex.Message); }
+    }
+
     static void ClearSessionData()
     {
         try
@@ -1678,28 +1788,73 @@ static class Program
         Push(payload);
     }
 
-    static void RefreshTargets()    {
+    static void RefreshTargets()
+    {
+        RefreshTargets(false);
+    }
+
+    // silent: called by the background poller — only speak up when the conversation set actually changed.
+    static void RefreshTargets(bool silent)
+    {
         try
         {
+            int before = TargetCount(ReadSettings());
             string ps = Path.Combine(scriptDir, "sync-targets.ps1");
             ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps + "\"");
+                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps + "\" -Quiet");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = scriptDir;
             Process p = Process.Start(psi);
             p.WaitForExit(120000);
             Dictionary<string, object> s = ReadSettings();
+            int after = TargetCount(s);
+            if (after > 0) SaveSelectionMemory(s["targets"]);
             Dictionary<string, object> payload = new Dictionary<string, object>();
             payload["type"] = "targetsUpdated";
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["targets"] = s.ContainsKey("targets") ? s["targets"] : new List<object>();
+            d["quiet"] = silent && after == before;
             payload["payload"] = d;
             Push(payload);
             if (mainForm != null && mainForm.IsHandleCreated)
                 mainForm.BeginInvoke((MethodInvoker)delegate { PushState(); });
         }
         catch (Exception ex) { Log("refresh targets failed: " + ex.Message); }
+    }
+
+    // targets can come back as object[] or ArrayList depending on where the JSON was parsed
+    static int TargetCount(Dictionary<string, object> s)
+    {
+        if (!s.ContainsKey("targets")) return 0;
+        object t = s["targets"];
+        object[] a = t as object[];
+        if (a != null) return a.Length;
+        System.Collections.ArrayList l = t as System.Collections.ArrayList;
+        if (l != null) return l.Count;
+        System.Collections.IEnumerable e = t as System.Collections.IEnumerable;
+        if (e != null) { int n = 0; foreach (object o in e) n++; return n; }
+        return 0;
+    }
+
+    // Every few minutes pick up conversations created after start-up (new groups, new direct chats),
+    // so they land in the monitor list on their own.
+    static System.Windows.Forms.Timer autoTargetsTimer;
+
+    static void StartAutoTargetsTimer()
+    {
+        try
+        {
+            autoTargetsTimer = new System.Windows.Forms.Timer();
+            autoTargetsTimer.Interval = 20 * 1000;   // first pass shortly after start-up, then every 5 minutes
+            autoTargetsTimer.Tick += delegate
+            {
+                autoTargetsTimer.Interval = 5 * 60 * 1000;
+                ThreadPool.QueueUserWorkItem(delegate { RefreshTargets(true); });
+            };
+            autoTargetsTimer.Start();
+        }
+        catch (Exception ex) { Log("auto targets timer failed: " + ex.Message); }
     }
 
     // ---------- logs ----------

@@ -797,9 +797,23 @@
             </div>
           </div>
         </div>
+        <div class="card" id="orgCard">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21V8l7-4 7 4v13"/><path d="M7 12h2M7 16h2M13 12h2M13 16h2"/><path d="M17 21h4V11l-4-2"/></svg>
+              <span>已授权组织</span>
+            </div>
+            <span class="card-hint" id="orgHint">—</span>
+            <button class="btn sm" id="btnAddOrg" style="margin-left:8px"><span>添加组织</span></button>
+          </div>
+          <div class="card-body">
+            <div id="orgList"></div>
+            <div class="note" style="margin-top:10px">
+              同一个钉钉账号授权的多个组织都会列在这里，各自独立监测。关掉某个组织后，它的会话不再读取消息。
+            </div>
+          </div>
+        </div>
       </section>
-
-      <!-- 通讯录 -->
       <section class="view" id="view-contacts">
         <div class="card">
           <div class="card-head">
@@ -1207,6 +1221,7 @@ function renderTargets(){
       row.innerHTML = '<div class="cb">' + CHECK + '</div>'
         + '<span class="row-name" title="' + (t.name || '').replace(/"/g,'&quot;') + '">' + (t.name || '未命名') + '</span>'
         + '<span class="row-tag">' + (t.kind === 'user' ? '单聊' : '群') + '</span>'
+        + ((S.orgs && S.orgs.length > 1 && t.corp) ? '<span class="row-tag">' + orgEsc(t.corp) + '</span>' : '')
         + (t.memberCount ? '<span class="row-count">' + t.memberCount + '人</span>' : '');
       row.addEventListener('click', function(){ toggleTarget(t.id, key); });
       box.appendChild(row);
@@ -1315,6 +1330,55 @@ function renderAuth(){
   document.getElementById('runText').textContent = signed ? '运行中' : '未授权';
   document.getElementById('footText').textContent = signed ? '监测中' : '等待授权';
   document.getElementById('ovAuth').textContent = signed ? (a.corp + ' · ' + a.user + ' · 已授权') : '未授权';
+  renderOrgs(a.orgs || []);
+}
+
+/* 已授权组织：多组织各自监测，单个组织可开关 */
+function orgEsc(s){
+  return ('' + (s == null ? '' : s)).replace(/[&<>"]/g, function(c){
+    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];
+  });
+}
+
+function renderOrgs(orgs){
+  var box = document.getElementById('orgList');
+  if (!box) return;
+  S.orgs = orgs || [];
+  if (!S.orgs.length) {
+    box.innerHTML = '<div class="note">还没有授权任何组织，登录后这里会自动列出。</div>';
+    var h0 = document.getElementById('orgHint'); if (h0) h0.textContent = '0 个';
+    return;
+  }
+  var html = S.orgs.map(function(o, i){
+    var on = o.enabled !== false;
+    var badge = o.isCurrent ? '<span class="pill-ok" style="margin-left:8px;font-size:11px">当前</span>' : '';
+    var stateText = o.active === false ? '需重新授权' : (on ? '监测中' : '已关闭');
+    return '<div style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px">'
+      + '<div style="flex:1;min-width:0">'
+      +   '<div style="font-weight:600">' + orgEsc(o.corpName || o.corpId || '未命名组织') + badge + '</div>'
+      +   '<div style="color:var(--faint);font-size:12px">' + orgEsc(o.userName || '') + ' · ' + stateText + '</div>'
+      + '</div>'
+      + '<button class="btn sm' + (on ? ' primary' : '') + '" data-org="' + i + '"><span>' + (on ? '监测中' : '已关闭') + '</span></button>'
+      + '</div>';
+  }).join('');
+  box.innerHTML = html;
+  var hint = document.getElementById('orgHint');
+  if (hint) hint.textContent = S.orgs.length + ' 个组织 · ' + S.orgs.filter(function(o){ return o.enabled !== false; }).length + ' 个监测中';
+  box.querySelectorAll('button[data-org]').forEach(function(b){
+    b.addEventListener('click', function(){ toggleOrg(parseInt(b.getAttribute('data-org'), 10)); });
+  });
+}
+
+function toggleOrg(i){
+  var o = S.orgs && S.orgs[i];
+  if (!o) return;
+  o.enabled = (o.enabled === false);
+  renderOrgs(S.orgs.slice());
+  post('saveSettings', { orgs: S.orgs.map(function(x){
+    return { profile: x.profile, corpName: x.corpName, userName: x.userName, enabled: x.enabled !== false };
+  })});
+  setTimeout(function(){ post('refreshTargets'); }, 300);
+  toast((o.enabled !== false ? '已开启 ' : '已关闭 ') + (o.corpName || '组织'));
 }
 
 /* ================= 登录二维码 ================= */
@@ -1651,6 +1715,12 @@ document.getElementById('btnInWindow').addEventListener('click', function(){
   post('authLoginInWindow');
 });
 document.getElementById('btnRefreshAuth').addEventListener('click', function(){ post('authQuery'); });
+document.getElementById('btnAddOrg').addEventListener('click', function(){
+  // A second scan authorizes another organization for the same account; dws keeps them as separate profiles.
+  showLoginState({status:'starting'});
+  post('authLoginInWindow');
+  toast('请在弹出的窗口里扫码，授权另一个组织');
+});
 document.getElementById('btnClearLocal').addEventListener('click', function(){
   confirmBox('清空本地数据', '将删除本机保存的监测对象列表、会话读取进度和缓存的账户名，等于把残留信息彻底清掉。确定继续吗？', '清空', function(){
     post('authLogout');
@@ -1720,8 +1790,11 @@ window.__dtm = {
   targetsUpdated: function(json){
     try {
       var data = typeof json === 'string' ? JSON.parse(json) : json;
+      var before = S.targets.length;
       if (data.targets) { S.targets = data.targets; renderTargets(); }
-      toast('会话列表已更新');
+      if (data.quiet) return;
+      var added = S.targets.length - before;
+      toast(added > 0 ? ('发现 ' + added + ' 个新会话，已自动加入监测') : '会话列表已更新');
     } catch(e) {}
   },
   dataResult: function(json){

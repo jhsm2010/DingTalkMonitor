@@ -40,14 +40,17 @@ function Get-DownloadDir($settings) {
 
 # Files are filed as <root>\<account>\<conversation>\<yyyy-MM-dd>\<name>, so one account's
 # downloads never mix with another's and each day stays separate.
-function Get-ArchiveDir($root, $settings, $conversation, $day) {
+function Get-ArchiveDir($root, $settings, $conversation, $day, $org) {
     $acct = ''
     if ($settings -and $settings.account) { $acct = [string]$settings.account }
     if (-not $acct) { $acct = '未登录账户' }
     $safeAcct = ($acct -replace '[\\/:*?"<>|]', '_').Trim()
     $safeConv = ([string]$conversation -replace '[\\/:*?"<>|]', '_').Trim()
     if (-not $safeConv) { $safeConv = '未命名会话' }
-    $dir = Join-Path (Join-Path (Join-Path $root $safeAcct) $safeConv) $day
+    $parent = Join-Path $root $safeAcct
+    $safeOrg = ([string]$org -replace '[\\/:*?"<>|]', '_').Trim()
+    if ($safeOrg) { $parent = Join-Path $parent $safeOrg }
+    $dir = Join-Path (Join-Path $parent $safeConv) $day
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     return $dir
 }
@@ -152,13 +155,17 @@ while ($true) {
         if (-not $t.monitor) { continue }
         if (-not $t.id) { continue }
         $label = $t.name
-        if ($t.kind -eq 'user') { $label = $t.name + '(单聊)' } else { $label = $t.name + '(群)' }
+        if ($t.corp) { $label = '[' + $t.corp + '] ' + $label }
+        if ($t.kind -eq 'user') { $label = $label + '(单聊)' } else { $label = $label + '(群)' }
         try {
             $statePath = Get-StatePath $t.id
             $state = Get-State $statePath $t.id
             $from = ([datetime]::ParseExact($state.lastTime, 'yyyy-MM-dd HH:mm:ss', $null).AddMinutes(-2)).ToString('yyyy-MM-dd HH:mm:ss')
-            # Group and direct conversations both read fine by openConversationId.
-            $raw = & dws chat message list --group $t.id --time $from --direction newer --limit 50 -f json
+            # Group and direct conversations both read fine by openConversationId;
+            # --profile pins the read to the organization that conversation belongs to.
+            $profArgs = @()
+            if ($t.profile) { $profArgs = @('--profile', $t.profile) }
+            $raw = & dws @profArgs chat message list --group $t.id --time $from --direction newer --limit 50 -f json
             if (-not $raw) { Write-Log ("ERROR: empty response for " + $t.name); continue }
 
             $data = ($raw -join "`n") | ConvertFrom-Json
@@ -194,7 +201,7 @@ while ($true) {
                             $wantDownload = ($t.download -and ($downloadExt -contains $ext))
                             if (-not ($wantPrint -or $wantDownload)) { continue }
                             if (@($printed) -contains $mid) { continue }
-                            $jobs += [pscustomobject]@{ messageId=$mid; fileId=$r.resourceId; fileName=$fn; groupName=$t.name; doPrint=[bool]$wantPrint }
+                            $jobs += [pscustomobject]@{ messageId=$mid; fileId=$r.resourceId; fileName=$fn; groupName=$t.name; profile=$t.profile; corp=$t.corp; doPrint=[bool]$wantPrint }
                         }
                     }
                 }
@@ -211,7 +218,7 @@ while ($true) {
         try {
             $safe = ($job.messageId -replace '[^0-9A-Za-z]', '_')
             $day = (Get-Date).ToString('yyyy-MM-dd')
-            $dir = Get-ArchiveDir $dlDir $settings $job.groupName $day
+            $dir = Get-ArchiveDir $dlDir $settings $job.groupName $day $job.corp
             $name = ($job.fileName -replace '[\\/:*?"<>|]', '_')
             $dest = Join-Path $dir $name
             $n = 1
@@ -221,7 +228,9 @@ while ($true) {
                 $dest = Join-Path $dir ($base + '(' + $n + ')' + $ext)
                 $n++
             }
-            $null = & dws drive download --node $job.fileId --output $dest -f json
+            $dlArgs = @()
+            if ($job.profile) { $dlArgs = @('--profile', $job.profile) }
+            $null = & dws @dlArgs drive download --node $job.fileId --output $dest -f json
             if (-not (Test-Path -LiteralPath $dest)) { throw "download failed" }
             Write-Log ("DOWNLOAD " + $job.fileName + " :: " + $dest)
             $printed = @($printed + $job.messageId)

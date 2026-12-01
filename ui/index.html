@@ -871,9 +871,16 @@
           </div>
           <div class="card-body">
             <div id="orgList"></div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="btn sm" id="btnAuthBrowser"><span>在浏览器中授权</span></button>
+              <span class="card-hint" style="align-self:center">窗口里换不了组织时用它</span>
+            </div>
             <div class="note" id="authErr" style="display:none;margin-top:10px;color:#D93F3F"></div>
             <div class="note" style="margin-top:10px">
-              钉钉的每个二维码只授权<b>一个</b>组织。账号加入了多个组织时，点「添加组织」再扫一次，在钉钉授权页面上切换到另一个组织即可，每授权一个这里就多一条。点组织右侧按钮可以随时开启或关闭它的监测。
+              授权页会列出你加入的组织，<b>选中哪个就在哪个组织下工作</b>：一次授权一个组织，有几个组织就点几次「添加组织」，每授权一个这里就多一条。点组织右侧按钮可随时开关它的监测。
+            </div>
+            <div class="note" id="cliHint" style="margin-top:6px;display:none">
+              提示：如果授权页提示「组织未开通 CLI 访问」，需要企业管理员在钉钉开发者平台 → <b>CLI 访问管理</b> 里打开「允许成员通过 CLI 访问个人数据」，开通后再扫一次即可。
             </div>
             <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)">
               <div class="switch-row" style="border-bottom:none;padding:0">
@@ -1582,7 +1589,12 @@ function showLoginState(st){
   if (st.status === 'failed') addingOrg = false;
   var errBox = document.getElementById('authErr');
   if (errBox) {
-    if (st.status === 'failed') { errBox.style.display = 'block'; errBox.textContent = '授权没完成：' + (st.message || '未知原因'); }
+    if (st.status === 'failed') {
+      errBox.style.display = 'block';
+      errBox.textContent = '授权没完成：' + (st.message || '未知原因');
+      var hint = document.getElementById('cliHint');
+      if (hint) hint.style.display = /not enabled|CLI|未开通/i.test(st.message || '') ? 'block' : 'none';
+    }
     else if (st.status === 'starting' || st.status === 'code' || st.status === 'success') { errBox.style.display = 'none'; errBox.textContent = ''; }
   }
   // While already signed in the QR panel stays hidden - unless the user is adding another org.
@@ -1600,11 +1612,14 @@ function showLoginState(st){
       toast('需要登录钉钉，已生成二维码');
     }
     if (st.qr) img.innerHTML = '<img src="' + st.qr + '" alt="二维码">';
+    else if (addingOrg || !st.code) img.innerHTML = '<span>请在弹出的窗口里完成授权</span>';
     else img.innerHTML = '<span>二维码生成失败，请使用下方授权码</span>';
-    code.style.display = 'block';
-    code.textContent = st.code || '';
-    tip.innerHTML = '用手机钉钉扫码登录<br><span style="opacity:.7">或在钉钉里输入下方授权码</span>';
-    startCountdown(st.expiresIn || 900);
+    if (st.code) { code.style.display = 'block'; code.textContent = st.code; }
+    else { code.style.display = 'none'; }
+    tip.innerHTML = st.code
+      ? '用手机钉钉扫码登录<br><span style="opacity:.7">或在钉钉里输入下方授权码</span>'
+      : '扫码后<b>选择要授权的组织</b>，再点「授权」<br><span style="opacity:.7">授权哪个组织，就监测哪个组织</span>';
+    startCountdown(st.expiresIn || 600);
   } else if (st.status === 'waiting') {
     tip.innerHTML = '已扫码，请在手机上确认登录…';
   } else if (st.status === 'success') {
@@ -1937,6 +1952,9 @@ document.getElementById('btnAddOrg').addEventListener('click', function(){
 document.getElementById('btnRefreshOrgs').addEventListener('click', function(){
   post('refreshOrgs');
   toast('正在重新读取已授权组织…');
+});
+document.getElementById('btnAuthBrowser').addEventListener('click', function(){
+  post('authOpenBrowser');
 });
 (function(){
   var k = document.getElementById('inpAppKey');

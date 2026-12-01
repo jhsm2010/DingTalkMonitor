@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.3.3";
+    const string Version = "1.4.0";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -902,6 +902,21 @@ static class Program
                         PushState();
                     });
                     break;
+                case "authOpenBrowser":
+                    {
+                        // The embedded view silently re-uses the previous DingTalk session, so the
+                        // organization picker never shows. A real browser can switch accounts.
+                        string u = pendingLoginUrl;
+                        bool alive = loginProc != null && !loginProc.HasExited;
+                        if (string.IsNullOrEmpty(u) || !alive)
+                        {
+                            Toast("当前没有进行中的授权，请先点「添加组织」", true);
+                            break;
+                        }
+                        try { Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); Toast("已在浏览器中打开授权页，选好组织再点授权", false); }
+                        catch (Exception ex) { Toast("打开浏览器失败：" + ex.Message, true); }
+                    }
+                    break;
                 case "authLogin":
                     StartDeviceLogin(false);
                     break;
@@ -1469,7 +1484,9 @@ static class Program
             // The poller is paused while authorizing so dws never holds two writers at once.
             StopChild();
 
-            string loginArgs = "auth login --device --no-browser";
+            // Loopback flow: dws listens on 127.0.0.1 and we show the OAuth page in our own window.
+            // Unlike the device-code page, this one lets the user pick which organization to authorize.
+            string loginArgs = "auth login --no-browser";
             if (!string.IsNullOrEmpty(pendingAuthClientId) && Regex.IsMatch(pendingAuthClientId, @"^[A-Za-z0-9_\-]+$"))
             {
                 loginArgs += " --client-id " + pendingAuthClientId;
@@ -1681,16 +1698,25 @@ static class Program
                 Match u2 = Regex.Match(line, @"(https://login\.dingtalk\.com\S+)");
                 if (u2.Success) pendingLoginUrl = u2.Groups[1].Value;
             }
-            if (pendingLoginCode != null && pendingLoginUrl != null && pendingLoginCode != lastLoginState)
+            // Two shapes: device flow gives a code + verify page, loopback flow only gives the
+            // oauth2/auth URL (which is where the user can also choose the organization).
+            if (pendingLoginUrl != null && pendingLoginUrl != lastLoginState)
             {
-                lastLoginState = pendingLoginCode;
-                string verify = "https://login.dingtalk.com/oauth2/device/verify.htm?user_code=" + pendingLoginCode;
-                string qr = DownloadQrDataUri(verify);
-                lastQrData = qr;
-                PushLoginState("code", pendingLoginCode, verify, 900, null, qr);
+                lastLoginState = pendingLoginUrl;
+                string qr = null;
+                int ttl = 600;
+                if (pendingLoginCode != null)
+                {
+                    pendingLoginUrl = "https://login.dingtalk.com/oauth2/device/verify.htm?user_code=" + pendingLoginCode;
+                    lastLoginState = pendingLoginUrl;
+                    qr = DownloadQrDataUri(pendingLoginUrl);
+                    lastQrData = qr;
+                    ttl = 900;
+                }
+                PushLoginState("code", pendingLoginCode, pendingLoginUrl, ttl, null, qr);
                 if (openAuthWindowOnCode)
                 {
-                    string target = verify;
+                    string target = pendingLoginUrl;
                     if (mainForm != null && mainForm.IsHandleCreated)
                         mainForm.BeginInvoke((MethodInvoker)delegate { OpenAuthWindow(target); });
                 }

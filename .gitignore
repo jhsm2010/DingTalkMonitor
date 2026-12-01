@@ -1,0 +1,22 @@
+# 编译产物
+*.exe
+*.pdb
+
+# 运行时状态
+downloads/
+last-seen*.json
+print-history.json
+settings.json
+watch.log
+*.log
+
+# 截图与临时文件
+build/*.png
+build/tmp/
+
+# 设计稿（含示例会话名，不入库）
+design/
+
+# 系统文件
+Thumbs.db
+desktop.ini

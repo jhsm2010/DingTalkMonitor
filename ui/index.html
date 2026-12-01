@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<title>DingTalkMonitor</title>
+<style>
+  :root{
+    --accent:#1677FF; --accent-soft:rgba(22,119,255,.10);
+    --ok:#18A058; --warn:#E08A00; --danger:#D93F3F;
+    --radius:13px; --radius-sm:9px;
+    --sidebar-w:214px;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  }
+  html[data-theme="light"]{
+    --bg:#F4F6F9; --card:#FFFFFF; --card-2:#FAFBFC;
+    --text:#1B1F27; --muted:#6B7280; --faint:#9AA1AC;
+    --border:#E6E9EF; --hover:#F1F4F9; --side:#FFFFFF;
+    --shadow:0 1px 2px rgba(16,24,40,.04),0 8px 22px rgba(16,24,40,.05);
+  }
+  html[data-theme="dark"]{
+    --bg:#0D1015; --card:#161A21; --card-2:#1B2028;
+    --text:#E8ECF3; --muted:#939CAD; --faint:#748091;
+    --border:#252B34; --hover:#1E242C; --side:#12161C;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 28px rgba(0,0,0,.26);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{
+    font-family:var(--font);background:var(--bg);color:var(--text);
+    -webkit-font-smoothing:antialiased;font-size:13px;
+    transition:background .22s ease,color .22s ease;
+  }
+  .shell{display:flex;height:100%}
+
+  /* 左侧 */
+  .sidebar{
+    width:var(--sidebar-w);flex:0 0 var(--sidebar-w);background:var(--side);
+    border-right:1px solid var(--border);display:flex;flex-direction:column;
+    padding:0 10px 10px;transition:background .22s ease,border-color .22s ease;
+  }
+  .titlebar{
+    height:44px;display:flex;align-items:center;gap:8px;
+    padding:0 4px;cursor:default;user-select:none;
+  }
+  .logo{
+    width:24px;height:24px;border-radius:7px;flex:0 0 24px;
+    background:linear-gradient(135deg,#1677FF,#0B4FD6);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .logo svg{width:13px;height:13px}
+  .appname{font-size:12.5px;font-weight:600;letter-spacing:.2px}
+  .brand{padding:6px 6px 14px}
+  .brand-name{font-size:14.5px;font-weight:650}
+  .brand-sub{font-size:11px;color:var(--faint);margin-top:3px;display:flex;align-items:center;gap:5px}
+
+  .nav-group{margin-bottom:12px}
+  .nav-label{font-size:10px;color:var(--faint);letter-spacing:.9px;padding:0 10px 6px}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:var(--radius-sm);
+    color:var(--muted);cursor:pointer;font-size:12.5px;margin-bottom:2px;
+    transition:background .15s,color .15s;user-select:none;
+  }
+  .nav-item:hover{background:var(--hover);color:var(--text)}
+  .nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .nav-item svg{width:14px;height:14px;flex:0 0 14px;opacity:.9}
+  .nav-badge{
+    margin-left:auto;font-size:10px;padding:1px 6px;border-radius:20px;
+    background:var(--accent);color:#fff;font-weight:600;
+  }
+  .side-foot{
+    margin-top:auto;padding:9px 8px 0;border-top:1px solid var(--border);
+    display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:var(--faint);
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}
+  .dot.off{background:var(--danger)}
+
+  /* 右侧 */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+  .topbar{
+    height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 22px 0 24px;border-bottom:1px solid var(--border);
+    background:var(--bg);transition:background .22s;
+  }
+  .topbar .drag-zone{flex:1;align-self:stretch;display:flex;align-items:center;min-width:0}
+  .page-title{font-size:15px;font-weight:650}
+  .page-desc{font-size:11px;color:var(--faint);margin-top:2px}
+  .top-right{display:flex;align-items:center;gap:10px}
+  .segmented{
+    display:flex;background:var(--card-2);border:1px solid var(--border);
+    border-radius:9px;padding:3px;gap:2px;
+  }
+  .seg{
+    display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:6px;
+    font-size:11px;color:var(--muted);cursor:pointer;transition:all .16s;white-space:nowrap;
+  }
+  .seg svg{width:11px;height:11px}
+  .seg.active{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08);font-weight:600}
+  .win-btns{display:flex;gap:2px;margin-left:4px}
+  .win-btn{
+    width:30px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+    cursor:pointer;color:var(--muted);transition:background .15s,color .15s;
+  }
+  .win-btn:hover{background:var(--hover);color:var(--text)}
+  .win-btn.close:hover{background:var(--danger);color:#fff}
+  .win-btn svg{width:12px;height:12px}
+
+  .content{flex:1;overflow-y:auto;padding:18px 24px 30px}
+  .view{display:none}
+  .view.active{display:block;animation:fade .2s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+  /* 未登录时：需要账号信息的页面整体遮蔽 */
+  .view{position:relative}
+  .view.gated > *:not(.lock-mask){opacity:.25;filter:blur(1.2px);pointer-events:none;user-select:none}
+  .lock-mask{
+    display:none;position:absolute;inset:0;z-index:6;
+    align-items:center;justify-content:center;flex-direction:column;gap:7px;text-align:center;
+    background:color-mix(in srgb, var(--bg) 72%, transparent);
+  }
+  .view.gated > .lock-mask{display:flex}
+  .lock-mask .lock-title{font-size:13px;font-weight:600}
+  .lock-mask .lock-sub{font-size:11.5px;color:var(--muted)}
+  .lock-mask .lock-btn{margin-top:6px}
+  .lock-card{
+    background:var(--card);border:1px solid var(--border);border-radius:12px;
+    box-shadow:var(--shadow);padding:26px 34px;display:flex;flex-direction:column;align-items:center;gap:7px;
+  }
+
+  .card{
+    background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+    box-shadow:var(--shadow);margin-bottom:14px;overflow:hidden;
+    transition:background .22s,border-color .22s;
+  }
+  .card-head{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:13px 16px;border-bottom:1px solid var(--border);
+  }
+  .card-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px}
+  .card-title svg{width:13px;height:13px;color:var(--accent)}
+  .card-hint{font-size:11px;color:var(--faint)}
+  .card-body{padding:14px 16px}
+
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  .stat{
+    background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+    padding:13px 15px;box-shadow:var(--shadow);transition:background .22s,border-color .22s;
+  }
+  .stat-label{font-size:11px;color:var(--muted);display:block;margin-bottom:7px}
+  .stat-value{font-size:20px;font-weight:650;letter-spacing:-.3px;display:flex;align-items:baseline;gap:4px}
+  .stat-value em{font-size:11px;font-weight:400;color:var(--faint);font-style:normal}
+  .stat-note{font-size:10.5px;color:var(--faint);margin-top:5px;display:block}
+
+  .list{
+    background:var(--card-2);border:1px solid var(--border);border-radius:10px;
+    padding:5px;max-height:430px;overflow-y:auto;
+  }
+  .row{
+    display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:7px;
+    cursor:pointer;transition:background .13s;
+  }
+  .row:hover{background:var(--hover)}
+  .row-name{font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row-tag{font-size:9.5px;color:var(--faint);background:var(--hover);padding:1px 4px;border-radius:4px;flex:0 0 auto}
+  .row-count{font-size:10px;color:var(--faint);flex:0 0 auto}
+  .empty{padding:26px 8px;font-size:11px;color:var(--faint);text-align:center}
+
+  .cb{
+    width:15px;height:15px;border-radius:4px;flex:0 0 15px;border:1.4px solid var(--border);
+    background:var(--card);display:flex;align-items:center;justify-content:center;
+    transition:border-color .14s,background .14s;
+  }
+  .cb svg{width:9px;height:9px;color:#fff;opacity:0;transition:opacity .1s}
+  .on > .cb, .on .cb{background:var(--accent);border-color:var(--accent)}
+  .on > .cb svg, .on .cb svg{opacity:1}
+
+  .field{display:flex;align-items:center;gap:12px;padding:8px 0}
+  .field:first-child{padding-top:0}
+  .field-label{font-size:12px;width:84px;flex:0 0 84px;color:var(--muted)}
+  .select{
+    flex:1;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    background:var(--card-2);border:1px solid var(--border);border-radius:8px;
+    padding:8px 11px;font-size:12px;cursor:pointer;transition:border-color .15s;
+    position:relative;
+  }
+  .select:hover{border-color:var(--accent)}
+  .select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .select svg{width:11px;height:11px;color:var(--faint);flex:0 0 11px}
+  select{
+    position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;font-family:var(--font);
+  }
+  .pill-ok{font-size:10px;color:var(--ok);background:rgba(24,160,88,.1);padding:2px 7px;border-radius:20px;flex:0 0 auto}
+  .pill-warn{font-size:10px;color:var(--warn);background:rgba(224,138,0,.14);padding:2px 7px;border-radius:20px;flex:0 0 auto}
+
+  .formats{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
+  .fmt{
+    display:flex;align-items:center;gap:6px;padding:6px 8px;
+    border:1px solid var(--border);border-radius:7px;font-size:11px;color:var(--muted);
+    cursor:pointer;background:var(--card-2);transition:border-color .14s,color .14s;
+  }
+  .fmt:hover{border-color:var(--accent)}
+  .fmt.on{color:var(--text);border-color:rgba(22,119,255,.35)}
+  .fmt .cb{width:13px;height:13px;flex:0 0 13px;border-radius:4px}
+  .fmt .cb svg{width:8px;height:8px}
+
+  .switch-row{
+    display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:11px 0;border-bottom:1px solid var(--border);
+  }
+  .switch-row:last-child{border-bottom:none}
+  .switch-info{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .switch-title{font-size:12.5px}
+  .switch-sub{font-size:10.5px;color:var(--faint);line-height:1.5}
+  .sw{
+    width:36px;height:20px;border-radius:20px;background:var(--border);
+    position:relative;cursor:pointer;flex:0 0 36px;transition:background .17s;
+  }
+  .sw::after{
+    content:"";position:absolute;top:2.5px;left:2.5px;width:15px;height:15px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .17s;
+  }
+  .sw.on{background:var(--accent)}
+  .sw.on::after{transform:translateX(16px)}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    padding:7px 13px;border-radius:8px;font-size:12px;cursor:pointer;
+    border:1px solid var(--border);background:var(--card-2);color:var(--text);
+    transition:all .15s;white-space:nowrap;font-family:var(--font);
+  }
+  .btn:hover{border-color:var(--accent);color:var(--accent)}
+  .btn svg{width:12px;height:12px}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{filter:brightness(1.06);color:#fff}
+  .btn.danger{color:var(--danger);border-color:rgba(217,63,63,.35)}
+  .btn.danger:hover{background:rgba(217,63,63,.08);border-color:var(--danger);color:var(--danger)}
+  .btn.sm{padding:5px 10px;font-size:11px}
+  .btn:disabled{opacity:.5;pointer-events:none}
+
+  .status-line{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok)}
+  .status-line.warn{color:var(--warn)}
+  .status-line.bad{color:var(--danger)}
+
+  .logbox{
+    background:var(--card-2);border:1px solid var(--border);border-radius:9px;
+    padding:11px 13px;font-family:"Cascadia Mono",Consolas,monospace;
+    font-size:11px;line-height:1.8;color:var(--muted);height:340px;overflow-y:auto;
+    white-space:pre-wrap;word-break:break-all;
+  }
+  .logbox .t{color:var(--faint)}
+  .logbox .ok{color:var(--ok)}
+  .logbox .warn{color:var(--warn)}
+  .logbox .err{color:var(--danger)}
+
+  .kv{display:grid;grid-template-columns:98px 1fr;row-gap:10px;font-size:12px}
+  .kv dt{color:var(--muted)}
+  .kv dd{color:var(--text);overflow:hidden;text-overflow:ellipsis}
+  .note{
+    font-size:11px;color:var(--faint);line-height:1.7;padding:9px 11px;
+    background:var(--card-2);border-radius:8px;border:1px dashed var(--border);
+  }
+
+  /* 授权页 */
+  .auth-grid{display:grid;grid-template-columns:1fr 268px;gap:16px;align-items:start}
+  .qr-wrap{
+    display:flex;flex-direction:column;align-items:center;gap:9px;
+    padding:16px;background:var(--card-2);border:1px solid var(--border);border-radius:11px;
+  }
+  .qr-img{width:180px;height:180px;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px solid var(--border)}
+  .qr-img img{width:100%;height:100%;display:block}
+  .qr-img span{font-size:11px;color:#9AA1AC;padding:10px;text-align:center}
+  .qr-code-text{
+    font-family:"Cascadia Mono",Consolas,monospace;font-size:19px;font-weight:700;
+    letter-spacing:3px;color:var(--text);user-select:all;
+  }
+  .qr-tip{font-size:10.5px;color:var(--faint);text-align:center;line-height:1.6}
+  .countdown{font-size:10.5px;color:var(--warn)}
+  .signed-box{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+    padding:30px 16px;background:var(--card-2);border:1px solid var(--border);border-radius:11px;
+  }
+  .signed-icon{width:40px;height:40px;border-radius:50%;background:rgba(24,160,88,.12);display:flex;align-items:center;justify-content:center}
+  .signed-icon svg{width:20px;height:20px;color:var(--ok)}
+  .signed-text{font-size:12px;color:var(--muted);text-align:center;line-height:1.7}
+
+  /* 授权功能页 */
+  .cap-grid{display:grid;grid-template-columns:230px 1fr;gap:14px;align-items:start}
+  .cap-nav{
+    background:var(--card-2);border:1px solid var(--border);border-radius:10px;padding:5px;
+  }
+  .cap-nav-item{
+    display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:8px;
+    font-size:12px;color:var(--muted);cursor:pointer;transition:background .14s,color .14s;
+  }
+  .cap-nav-item:hover{background:var(--hover);color:var(--text)}
+  .cap-nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .cap-nav-item .state{margin-left:auto;font-size:9.5px;padding:1px 6px;border-radius:20px;background:rgba(24,160,88,.12);color:var(--ok)}
+  .cap-nav-item .state.off{background:var(--hover);color:var(--faint)}
+  .cap-detail{padding:2px 2px 0}
+  .cap-detail h4{font-size:14px;margin-bottom:6px}
+  .cap-detail .desc{font-size:11.5px;color:var(--muted);line-height:1.75;margin-bottom:12px}
+  .cap-detail .uses{font-size:11px;color:var(--faint);line-height:1.8;margin-bottom:14px}
+  .cap-detail .uses b{color:var(--muted);font-weight:600}
+  .cap-meta{
+    display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);
+    padding:9px 0;border-top:1px solid var(--border);
+  }
+  .cap-meta:first-of-type{border-top:none}
+  .cap-meta .lbl{width:76px;flex:0 0 76px;color:var(--faint);font-size:11px}
+  .cap-meta code{
+    font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:var(--accent);
+    background:var(--accent-soft);padding:2px 7px;border-radius:5px;
+  }
+  .cap-crumb{font-size:11px;color:var(--faint);margin-bottom:8px}
+  .cap-crumb .crumb-link{color:var(--muted);cursor:pointer}
+  .cap-crumb .crumb-link:hover{color:var(--accent)}
+  .cap-crumb .crumb-sep{margin:0 6px;opacity:.5}
+  .cap-items{margin-top:4px;border-top:1px solid var(--border);padding-top:10px}
+  .cap-items .hd{font-size:11px;color:var(--faint);margin-bottom:6px}
+  .cap-items .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .cap-items .chip{
+    font-size:11px;color:var(--muted);background:var(--card-2);border:1px solid var(--border);
+    padding:3px 8px;border-radius:20px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .li-list{display:flex;flex-direction:column}
+  .li-list .li{
+    display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;cursor:default;
+    transition:background .15s;
+  }
+  .li-list .li:hover{background:var(--card-2)}
+  .li-list .li + .li{border-top:1px solid var(--border)}
+  .li-list .li-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+  .li-list .li-t{font-size:12.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .li-list .li-s{font-size:11px;color:var(--faint)}
+  .li-list .li-act{margin-left:auto;flex:none}
+  .li-list .empty-li{font-size:11.5px;color:var(--faint);padding:10px}
+
+  .toast{
+    position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(12px);
+    background:var(--card);border:1px solid var(--border);box-shadow:0 8px 28px rgba(0,0,0,.18);
+    padding:9px 16px;border-radius:9px;font-size:12px;opacity:0;pointer-events:none;
+    transition:opacity .2s,transform .2s;z-index:50;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.err{color:var(--danger)}
+
+  .modal-mask{
+    position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;
+    align-items:center;justify-content:center;z-index:100;
+  }
+  .modal-mask.show{display:flex}
+  .modal{
+    background:var(--card);border-radius:12px;padding:18px 20px;width:340px;
+    box-shadow:0 20px 50px rgba(0,0,0,.3);border:1px solid var(--border);
+  }
+  .modal h3{font-size:13.5px;margin-bottom:8px}
+  .modal p{font-size:11.5px;color:var(--muted);line-height:1.65}
+  .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
+  ::-webkit-scrollbar{width:7px;height:7px}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:7px}
+  ::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <aside class="sidebar">
+    <div class="titlebar drag">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="7" rx="2"/><path d="M7 16h10v4H7z"/>
+        </svg>
+      </div>
+      <div class="appname">DingTalkMonitor</div>
+    </div>
+
+    <div class="brand">
+      <div class="brand-name">钉钉消息监测</div>
+      <div class="brand-sub">
+        <span class="dot" id="runDot"></span><span id="runText">运行中</span>
+        <span style="opacity:.4">·</span><span id="verText">v5.1.0</span>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">主要</div>
+      <div class="nav-item active" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="9" rx="1.6"/><rect x="14" y="3" width="7" height="5" rx="1.6"/><rect x="14" y="12" width="7" height="9" rx="1.6"/><rect x="3" y="16" width="7" height="5" rx="1.6"/></svg>
+        <span>概览</span>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">监控与下载</div>
+      <div class="nav-item" data-view="targets" id="navTargets">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>监测对象</span>
+        <span class="nav-badge" id="navBadge">0</span>
+      </div>
+      <div class="nav-item" data-view="popup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10.5 21h3"/></svg>
+        <span>弹窗提醒</span>
+      </div>
+      <div class="nav-item" data-view="print">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 17h10v4H7z"/></svg>
+        <span>自动打印</span>
+      </div>
+      <div class="nav-item" data-view="download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+        <span>群文件下载</span>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">钉钉能力</div>
+      <div class="nav-item" data-view="contacts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="9" cy="8" r="3.2"/><path d="M2.8 20c0-3.6 2.8-5.6 6.2-5.6s6.2 2 6.2 5.6"/><path d="M16 5.4a3 3 0 0 1 0 5.6"/><path d="M17.6 14.6c2.2.6 3.6 2.3 3.6 5.4"/></svg>
+        <span>通讯录</span>
+      </div>
+      <div class="nav-item" data-view="chats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+        <span>群聊管理</span>
+      </div>
+      <div class="nav-item" data-view="calendar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+        <span>日程</span>
+      </div>
+      <div class="nav-item" data-view="drive">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 18a4 4 0 0 1 .4-8 5.5 5.5 0 0 1 10.6 1.3A3.5 3.5 0 0 1 17.5 18z"/></svg>
+        <span>云盘与文档</span>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">设置</div>
+      <div class="nav-item" data-view="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M7 4h10l4 4v12H7z"/><path d="M9 11h8M9 15h6"/></svg>
+        <span>运行日志</span>
+      </div>
+      <div class="nav-item" data-view="startup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/></svg>
+        <span>启动与守护</span>
+      </div>
+      <div class="nav-item" data-view="account">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 21c0-4.2 3.4-6.6 7.5-6.6s7.5 2.4 7.5 6.6"/></svg>
+        <span>钉钉授权</span>
+      </div>
+      <div class="nav-item" data-view="caps">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="20" cy="17" r="2"/></svg>
+        <span>授权功能</span>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <span><span class="dot" id="footDot"></span><span id="footText">监测中</span></span>
+      <span id="pollText">10s 轮询</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="drag-zone drag">
+        <div>
+          <div class="page-title" id="pageTitle">概览</div>
+          <div class="page-desc" id="pageDesc">运行状态与今日概览</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <div class="segmented" id="themeSwitch">
+          <div class="seg" data-theme-set="light">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
+            <span>浅色</span>
+          </div>
+          <div class="seg" data-theme-set="dark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <span>深色</span>
+          </div>
+          <div class="seg" data-theme-set="auto">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/></svg>
+            <span>跟随系统</span>
+          </div>
+        </div>
+        <div class="win-btns">
+          <div class="win-btn" id="btnMin" title="最小化到托盘">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14"/></svg>
+          </div>
+          <div class="win-btn close" id="btnClose" title="关闭到托盘">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+
+      <!-- 概览 -->
+      <section class="view active" id="view-overview">
+        <div class="stats">
+          <div class="stat"><span class="stat-label">监测对象</span><div class="stat-value" id="stMonitor">0<em>/ 0</em></div><span class="stat-note" id="stMonitorNote">—</span></div>
+          <div class="stat"><span class="stat-label">今日弹窗</span><div class="stat-value" id="stPopup">0<em>次</em></div><span class="stat-note">有消息时桌面提醒</span></div>
+          <div class="stat"><span class="stat-label">今日打印</span><div class="stat-value" id="stPrint">0<em>份</em></div><span class="stat-note" id="stPrintNote">—</span></div>
+          <div class="stat"><span class="stat-label">今日下载</span><div class="stat-value" id="stDownload">0<em>份</em></div><span class="stat-note" id="stDownloadNote">—</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
+              <span>实时状态</span>
+            </div>
+            <span class="card-hint" id="pollHint">每 10 秒检查一次</span>
+          </div>
+          <div class="card-body">
+            <dl class="kv">
+              <dt>当前打印机</dt><dd id="ovPrinter">—</dd>
+              <dt>下载目录</dt><dd id="ovDownloadDir">—</dd>
+              <dt>钉钉登录</dt><dd id="ovAuth">—</dd>
+              <dt>打印格式</dt><dd id="ovFormats">—</dd>
+              <dt>开机自启</dt><dd id="ovAuto">—</dd>
+              <dt>守护任务</dt><dd id="ovGuard">—</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- 监测对象 -->
+      <section class="view" id="view-targets">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>选择要监测的会话</span>
+            </div>
+            <div style="display:flex;gap:7px">
+              <button class="btn sm" id="btnTargetAll"><span>全选</span></button>
+              <button class="btn sm" id="btnTargetNone"><span>清空</span></button>
+              <button class="btn sm" id="btnRefreshTargets"><span>刷新列表</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="list" data-list="monitor"></div>
+            <div class="note" style="margin-top:12px">勾选后本程序会每 10 秒读取这些会话的新消息。弹窗、打印、下载都以这里勾选的会话为基础，取消监测时对应的弹窗 / 打印 / 下载会一并取消。</div>
+            <div class="note" style="margin-top:8px;display:none" id="targetsHiddenTip">此页已从左侧目录隐藏。想找回：设置 →「启动与守护」→ 打开「在左侧显示监测对象」。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 弹窗提醒 -->
+      <section class="view" id="view-popup">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10.5 21h3"/></svg>
+              <span>需要桌面弹窗提醒的会话</span>
+            </div>
+            <span class="card-hint" id="popupCount">0 项</span>
+          </div>
+          <div class="card-body">
+            <div class="list" data-list="popup"></div>
+            <div class="note" style="margin-top:12px">有新消息时在桌面右下角弹出提醒（25 秒自动关闭）。勾选后会自动补上「监测」。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 自动打印 -->
+      <section class="view" id="view-print">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 17h10v4H7z"/></svg>
+              <span>打印机</span>
+            </div>
+            <span class="card-hint" id="printerState">—</span>
+          </div>
+          <div class="card-body">
+            <div class="field">
+              <span class="field-label">目标打印机</span>
+              <div class="select">
+                <span id="printerLabel">跟随系统默认</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                <select id="printerSelect"></select>
+              </div>
+            </div>
+            <div class="note">选择「跟随系统默认」时，始终使用 Windows 当前的默认打印机；更换打印机后无需重启程序。</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              <span>自动打印的文件格式</span>
+            </div>
+            <span class="card-hint" id="fmtCount">已选 0 种</span>
+          </div>
+          <div class="card-body">
+            <div class="formats" id="printFormatGrid"></div>
+            <div style="display:flex;gap:7px;margin-top:12px">
+              <button class="btn sm" id="fmtAll"><span>全选</span></button>
+              <button class="btn sm" id="fmtNone"><span>清空</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>自动打印的会话</span>
+            </div>
+            <span class="card-hint" id="printCount">0 项</span>
+          </div>
+          <div class="card-body">
+            <div class="list" data-list="print"></div>
+            <div class="note" style="margin-top:12px">勾选后，这些会话里收到的、格式在上一组里勾选过的文件会自动打印。勾选后会自动补上「监测」。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 群文件下载 -->
+      <section class="view" id="view-download">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10H3z"/></svg>
+              <span>保存位置</span>
+            </div>
+            <div style="display:flex;gap:7px">
+              <button class="btn sm" id="btnPickDir"><span>更改目录</span></button>
+              <button class="btn sm" id="btnOpenDir"><span>打开目录</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="field">
+              <span class="field-label">下载目录</span>
+              <div class="select" style="cursor:default">
+                <span id="dlDirLabel">—</span>
+              </div>
+            </div>
+            <div class="note">默认保存到当前登录用户的「下载」文件夹。归档结构：<b>下载目录 \ 钉钉账户 \ 群聊或单聊名称 \ 日期 \ 文件</b>，同一天重名文件自动加序号，不会覆盖。这里只下载，不打印。</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              <span>要下载的文件格式</span>
+            </div>
+            <span class="card-hint" id="dlFmtCount">已选 0 种</span>
+          </div>
+          <div class="card-body">
+            <div class="formats" id="dlFormatGrid"></div>
+            <div style="display:flex;gap:7px;margin-top:12px">
+              <button class="btn sm" id="dlFmtAll"><span>全选</span></button>
+              <button class="btn sm" id="dlFmtNone"><span>清空</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="3.4"/><path d="M18 8v6M21 11h-6"/></svg>
+              <span>要下载群文件的群</span>
+            </div>
+            <span class="card-hint" id="downloadCount">0 项</span>
+          </div>
+          <div class="card-body">
+            <div class="list" data-list="download"></div>
+            <div class="note" style="margin-top:12px">只列出群聊。勾选后这些群里的文件会按上面的格式保存到下载目录。勾选后会自动补上「监测」。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 运行日志 -->
+      <section class="view" id="view-logs">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              <span>运行日志</span>
+            </div>
+            <div style="display:flex;gap:7px">
+              <button class="btn sm" id="btnLogRefresh"><span>刷新</span></button>
+              <button class="btn sm" id="btnLogOpen"><span>打开文件</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="logbox" id="logBox">加载中…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 启动与守护 -->
+      <section class="view" id="view-startup">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/></svg>
+              <span>启动</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="switch-row">
+              <div class="switch-info">
+                <span class="switch-title">开机自动启动</span>
+                <span class="switch-sub">登录 Windows 后自动运行本程序（写入当前用户启动项）</span>
+              </div>
+              <div class="sw" id="swAuto"></div>
+            </div>
+            <div class="switch-row">
+              <div class="switch-info">
+                <span class="switch-title">关闭窗口时最小化到托盘</span>
+                <span class="switch-sub">关闭后监测继续运行，从右下角托盘图标可重新打开</span>
+              </div>
+              <div class="sw on" id="swTray"></div>
+            </div>
+            <div class="switch-row">
+              <div class="switch-info">
+                <span class="switch-title">在左侧显示「监测对象」</span>
+                <span class="switch-sub">关掉后左侧目录不再显示监测对象页，随时可在这里重新打开</span>
+              </div>
+              <div class="sw" id="swShowTargets"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v6c0 4.5-3.2 7.6-8 8-4.8-.4-8-3.5-8-8V7z"/></svg>
+              <span>守护任务</span>
+            </div>
+            <span class="status-line" id="guardState"><span class="dot"></span><span>—</span></span>
+          </div>
+          <div class="card-body">
+            <div class="switch-row" style="border-bottom:none;padding-top:0">
+              <div class="switch-info">
+                <span class="switch-title">登录后自动运行 · 崩溃 1 分钟后自动拉起</span>
+                <span class="switch-sub">计划任务 DingTalkMonitorGuard · 最多重试 999 次 · 无运行时长限制</span>
+              </div>
+              <button class="btn" id="btnGuard"><span>安装</span></button>
+            </div>
+            <div class="note" style="margin-top:8px">安装或卸载需要一次管理员授权，系统会弹出确认窗口，点「是」即可。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 钉钉授权 -->
+      <section class="view" id="view-account">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><path d="M13 13h3v3h-3zM19 19h1M13 20h3"/></svg>
+              <span>登录状态</span>
+            </div>
+            <span class="pill-warn" id="authPill">未授权</span>
+          </div>
+          <div class="card-body">
+            <div class="auth-grid">
+              <div>
+                <dl class="kv">
+                  <dt>组织</dt><dd id="authCorp">—</dd>
+                  <dt>用户</dt><dd id="authUser">—</dd>
+                  <dt>状态</dt><dd id="authState">—</dd>
+                  <dt>访问令牌</dt><dd id="authExpire">—</dd>
+                  <dt>续期令牌</dt><dd id="authRefresh">—</dd>
+                </dl>
+                <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap" id="authActionsSigned">
+                  <button class="btn danger" id="btnLogout"><span>退出授权</span></button>
+                  <button class="btn" id="btnRelogin"><span>更换授权</span></button>
+                </div>
+                <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap" id="authActionsGuest">
+                  <button class="btn primary" id="btnLogin"><span>刷新二维码</span></button>
+                  <button class="btn" id="btnInWindow"><span>窗口内登录</span></button>
+                  <button class="btn" id="btnRefreshAuth"><span>刷新状态</span></button>
+                  <button class="btn danger" id="btnClearLocal"><span>清空本地数据</span></button>
+                </div>
+                <div class="note" style="margin-top:12px" id="authNote">
+                  令牌到期前会自动续期。续期令牌也过期时，这里会自动出现二维码，用手机钉钉扫码即可，全程不需要命令行。
+                </div>
+              </div>
+
+              <div class="qr-wrap" id="qrWrap">
+                <div class="qr-img" id="qrImg"><span>正在获取二维码…</span></div>
+                <div class="qr-code-text" id="qrCode" style="display:none"></div>
+                <div class="qr-tip" id="qrTip">用手机钉钉扫一扫</div>
+                <div class="countdown" id="qrCount"></div>
+              </div>
+
+              <div class="signed-box" id="signedBox" style="display:none">
+                <div class="signed-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>
+                </div>
+                <div class="signed-text">已授权登录<br><span style="color:var(--faint)">无需扫码，可直接使用</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 通讯录 -->
+      <section class="view" id="view-contacts">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.2"/><path d="M2.8 20c0-3.6 2.8-5.6 6.2-5.6s6.2 2 6.2 5.6"/></svg>
+              <span>通讯录</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span class="card-hint" id="contactsState">—</span>
+              <button class="btn sm" id="btnContactsReload"><span>刷新</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <dl class="kv" id="contactsMe">
+              <dt>我的姓名</dt><dd id="ctName">—</dd>
+              <dt>组织</dt><dd id="ctOrg">—</dd>
+              <dt>部门</dt><dd id="ctDept">—</dd>
+            </dl>
+            <div class="cap-items" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px">
+              <div class="hd" id="ctListLabel">本部门成员</div>
+              <div class="li-list" id="contactsList"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 群聊管理 -->
+      <section class="view" id="view-chats">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+              <span>我加入的群</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span class="card-hint" id="chatsState">—</span>
+              <button class="btn sm" id="btnChatsReload"><span>刷新</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="li-list" id="chatsList"></div>
+            <div class="note" style="margin-top:12px">群列表来自本机已读取的会话；点某一行的「去监测」会跳到监测对象页，在那里勾选后才会真正开始轮询。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 日程 -->
+      <section class="view" id="view-calendar">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+              <span>我的日程</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span class="card-hint" id="calState">今天起 7 天</span>
+              <button class="btn sm" id="btnCalReload"><span>刷新</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="li-list" id="calList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 云盘与文档 -->
+      <section class="view" id="view-drive">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18a4 4 0 0 1 .4-8 5.5 5.5 0 0 1 10.6 1.3A3.5 3.5 0 0 1 17.5 18z"/></svg>
+              <span>最近访问的云盘文件</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span class="card-hint" id="driveState">—</span>
+              <button class="btn sm" id="btnDriveReload"><span>刷新</span></button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="li-list" id="driveList"></div>
+            <div class="note" style="margin-top:12px">列出钉盘与文档空间里最近打开过的文件；点文件名可在钉钉网页版打开。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 授权功能 -->
+      <section class="view" id="view-caps">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              <span>钉钉授权能力</span>
+            </div>
+            <span class="card-hint">逐项开关 · 关闭后本程序不再使用该能力</span>
+          </div>
+          <div class="card-body">
+            <div class="cap-grid">
+              <div class="cap-nav" id="capNav"></div>
+              <div class="cap-detail" id="capDetail"></div>
+            </div>
+            <div class="note" style="margin-top:12px">实际可用的范围由钉钉授权页勾选的权限决定；这里只控制本程序是否使用对应能力。关闭「消息读取」会整体暂停轮询，关闭「群文件下载」则不再下载和打印文件。</div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal-mask" id="modal">
+  <div class="modal">
+    <h3 id="modalTitle">确认</h3>
+    <p id="modalText"></p>
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel"><span>取消</span></button>
+      <button class="btn primary" id="modalOk"><span>确定</span></button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================= 基础 ================= */
+var S = {
+  version:'5.1.0',
+  theme:'auto',
+  systemDark:false,
+  printer:'',
+  printers:[],
+  printExt:[],
+  downloadExt:[],
+  downloadDir:'',
+  targets:[],
+  autostart:false,
+  guard:{installed:false},
+  auth:{authenticated:false},
+  capabilities:[],
+  stats:{monitored:0,total:0,popups:0,prints:0,downloads:0},
+  minimizeToTray:true,
+  showTargetsNav:false
+};
+var ALL_FORMATS = ['.pdf','.doc','.docx','.xls','.xlsx','.xlsm','.ppt','.pptx','.wps','.et','.dps','.rtf','.csv','.txt','.jpg','.jpeg','.png','.bmp','.gif','.tif','.tiff','.webp'];
+var DL_FORMATS = ['.pdf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.wps','.et','.dps','.rtf','.csv','.txt','.zip','.rar','.7z','.jpg','.jpeg','.png','.bmp','.gif'];
+var CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>';
+
+function post(cmd, data){
+  var msg = Object.assign({cmd:cmd}, data || {});
+  if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(msg);
+}
+
+function toast(text, isErr){
+  var t = document.getElementById('toast');
+  t.textContent = text;
+  t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(t._h);
+  t._h = setTimeout(function(){ t.className = 'toast'; }, 2600);
+}
+
+function confirmBox(title, text, okText, cb){
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalText').textContent = text;
+  document.getElementById('modalOk').innerHTML = '<span>' + (okText || '确定') + '</span>';
+  var m = document.getElementById('modal');
+  m.classList.add('show');
+  function done(yes){
+    m.classList.remove('show');
+    document.getElementById('modalOk').onclick = null;
+    document.getElementById('modalCancel').onclick = null;
+    if (yes && cb) cb();
+  }
+  document.getElementById('modalOk').onclick = function(){ done(true); };
+  document.getElementById('modalCancel').onclick = function(){ done(false); };
+}
+
+/* ================= 未登录门禁 ================= */
+var GATED_VIEWS = ['targets','popup','print','download','contacts','chats','calendar','drive'];
+
+function applyAuthGate(){
+  var authed = !!(S.auth && S.auth.authenticated);
+  GATED_VIEWS.forEach(function(v){
+    var sec = document.getElementById('view' + '-' + v);
+    if (!sec) return;
+    var mask = sec.querySelector('.lock-mask');
+    if (!mask) {
+      mask = document.createElement('div');
+      mask.className = 'lock-mask';
+      mask.innerHTML = '<div class="lock-card">'
+        + '<div class="lock-title">请先登录授权</div>'
+        + '<div class="lock-sub">钉钉账号未登录，这里的列表和设置暂不可用</div>'
+        + '<button class="btn primary sm lock-btn"><span>去登录</span></button>'
+        + '</div>';
+      mask.querySelector('.lock-btn').addEventListener('click', function(){ switchView('account'); });
+      sec.appendChild(mask);
+    }
+    sec.classList.toggle('gated', !authed);
+  });
+
+  // 概览上的统计在未登录时不显示上一个账号的数字
+  if (!authed) {
+    DATA = {};
+    ['contacts','chats','calendar','drive'].forEach(function(v){ renderData(v, null); });
+    document.getElementById('stMonitor').innerHTML = '—';
+    document.getElementById('stPopup').innerHTML = '—';
+    document.getElementById('stPrint').innerHTML = '—';
+    document.getElementById('stDownload').innerHTML = '—';
+    document.getElementById('stMonitorNote').textContent = '请登录授权后查看';
+    document.getElementById('stPrintNote').textContent = '请登录授权后查看';
+    document.getElementById('stDownloadNote').textContent = '请登录授权后查看';
+    document.getElementById('ovAuth').textContent = '未授权';
+  }
+}
+
+/* ================= 主题 ================= */
+// "auto" is resolved to a real palette here, so the page never renders with an undefined theme.
+function resolvedTheme(){
+  if (S.theme === 'dark') return 'dark';
+  if (S.theme === 'light') return 'light';
+  var sysDark = S.systemDark;
+  try {
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) sysDark = true;
+  } catch(e){}
+  return sysDark ? 'dark' : 'light';
+}
+function applyTheme(t, persist){
+  S.theme = t;
+  document.documentElement.setAttribute('data-theme', resolvedTheme());
+  document.querySelectorAll('#themeSwitch .seg').forEach(function(s){
+    s.classList.toggle('active', s.getAttribute('data-theme-set') === t);
+  });
+  if (persist) { try { localStorage.setItem('dtm-theme', t); } catch(e){} }
+  post('themeChanged', {theme:t});
+}
+document.querySelectorAll('#themeSwitch .seg').forEach(function(seg){
+  seg.addEventListener('click', function(){ applyTheme(seg.getAttribute('data-theme-set'), true); });
+});
+try {
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(){
+      if (S.theme === 'auto') document.documentElement.setAttribute('data-theme', resolvedTheme());
+    });
+  }
+} catch(e){}
+
+/* ================= 导航 ================= */
+var TITLES = {
+  overview:['概览','运行状态与今日概览'],
+  targets:['监测对象','选择要监测的会话'],
+  popup:['弹窗提醒','哪些会话有新消息时弹窗'],
+  print:['自动打印','打印机、文件格式与打印范围'],
+  download:['群文件下载','哪些群的文件自动保存到本机'],
+  logs:['运行日志','最近的监测、下载与打印记录'],
+  startup:['启动与守护','开机自启与崩溃自动恢复'],
+  account:['钉钉授权','扫码登录与授权管理'],
+  caps:['授权功能','钉钉开放能力逐项开关'],
+  contacts:['通讯录','我的资料与本部门成员'],
+  chats:['群聊管理','我加入的群与会话'],
+  calendar:['日程','今天起 7 天的安排'],
+  drive:['云盘与文档','最近访问的钉盘文件']
+};
+var currentView = 'overview';
+function switchView(v){
+  if (!TITLES[v]) v = 'overview';
+  currentView = v;
+  document.querySelectorAll('.nav-item').forEach(function(i){ i.classList.toggle('active', i.getAttribute('data-view') === v); });
+  document.querySelectorAll('.view').forEach(function(s){ s.classList.toggle('active', s.id === 'view-' + v); });
+  document.getElementById('pageTitle').textContent = TITLES[v][0];
+  document.getElementById('pageDesc').textContent = TITLES[v][1];
+  if (!restoringView) post('viewChanged', {view:v});
+  if (v === 'logs') refreshLogs();
+  if (v === 'account') {
+    post('authQuery');
+    ensureQr();
+  }
+  if (v === 'caps') renderCaps();
+  if (v === 'contacts' || v === 'chats' || v === 'calendar' || v === 'drive') loadData(v);
+}
+var restoringView = false;
+document.querySelectorAll('.nav-item').forEach(function(item){
+  item.addEventListener('click', function(){ switchView(item.getAttribute('data-view')); });
+});
+
+/* ================= 钉钉能力页（通讯录 / 群聊 / 班级圈 / 日程 / 云盘） ================= */
+var DATA = {};
+var DATA_LABEL = {
+  contacts:'本部门成员', chats:'我加入的群',
+  calendar:'今天起 7 天', drive:'最近访问'
+};
+
+function loadData(what, force){
+  if (!(S.auth && S.auth.authenticated)) { renderData(what, null); return; }
+  if (DATA[what] && !force) { renderData(what, DATA[what]); return; }
+  var box = document.getElementById(what === 'calendar' ? 'calList' : what === 'drive' ? 'driveList' : what === 'chats' ? 'chatsList' : 'contactsList');
+  if (box) box.innerHTML = '<div class="empty-li">正在读取…</div>';
+  post('fetchData', {what:what});
+}
+
+function liNode(row, extraBtn){
+  var el = document.createElement('div');
+  el.className = 'li';
+  var main = document.createElement('div');
+  main.className = 'li-main';
+  var t = document.createElement('span');
+  t.className = 'li-t';
+  t.textContent = row.t || '未命名';
+  t.title = row.t || '';
+  main.appendChild(t);
+  if (row.s) {
+    var s = document.createElement('span');
+    s.className = 'li-s';
+    s.textContent = row.s;
+    main.appendChild(s);
+  }
+  el.appendChild(main);
+  if (row.u) {
+    var open = document.createElement('button');
+    open.className = 'btn sm li-act';
+    open.innerHTML = '<span>打开</span>';
+    open.addEventListener('click', function(){ post('openUrl', {url:row.u}); });
+    el.appendChild(open);
+  }
+  if (extraBtn) {
+    var b = document.createElement('button');
+    b.className = 'btn sm li-act';
+    b.innerHTML = '<span>' + extraBtn.text + '</span>';
+    b.addEventListener('click', extraBtn.fn);
+    el.appendChild(b);
+  }
+  return el;
+}
+
+function renderData(what, payload){
+  var listId = what === 'contacts' ? 'contactsList' : what === 'chats' ? 'chatsList'
+             : what === 'calendar' ? 'calList' : 'driveList';
+  var stateId = what === 'contacts' ? 'contactsState' : what === 'chats' ? 'chatsState'
+              : what === 'calendar' ? 'calState' : 'driveState';
+  var box = document.getElementById(listId);
+  var state = document.getElementById(stateId);
+  if (!box) return;
+  box.innerHTML = '';
+  if (!(S.auth && S.auth.authenticated)) {
+    if (state) state.textContent = '未授权';
+    box.innerHTML = '<div class="empty-li">请登录授权后查看</div>';
+    return;
+  }
+  if (!payload) {
+    if (state) state.textContent = '读取中…';
+    return;
+  }
+  var rows = payload.rows || [];
+  if (state) {
+    state.textContent = payload.ok === false ? '读取失败' : (rows.length + ' 项');
+  }
+  if (what === 'contacts' && payload.extra && payload.extra.me) {
+    document.getElementById('ctName').textContent = payload.extra.me.name || '—';
+    document.getElementById('ctOrg').textContent = payload.extra.me.org || '—';
+    document.getElementById('ctDept').textContent = payload.extra.me.dept || '—';
+  }
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty-li">' + (payload.note || DATA_LABEL[what] + '暂无内容') + '</div>';
+    return;
+  }
+  rows.forEach(function(r){
+    var btn = null;
+    if (what === 'chats') {
+      btn = { text:'去监测', fn:function(){ switchView('targets'); } };
+    }
+    box.appendChild(liNode(r, btn));
+  });
+  if (payload.note) {
+    var n = document.createElement('div');
+    n.className = 'empty-li';
+    n.textContent = payload.note;
+    box.appendChild(n);
+  }
+}
+
+function refreshCurrentData(){
+  var v = currentView;
+  if (v === 'contacts' || v === 'chats' || v === 'calendar' || v === 'drive') loadData(v, true);
+}
+
+/* ================= 渲染：会话列表 ================= */
+function targetsFor(key){
+  // Groups first, direct chats after; both kinds are monitorable and downloadable.
+  return S.targets.slice().sort(function(a, b){
+    var ka = a.kind === 'user' ? 1 : 0, kb = b.kind === 'user' ? 1 : 0;
+    if (ka !== kb) return ka - kb;
+    return (a.name || '').localeCompare(b.name || '');
+  });
+}
+function renderTargets(){
+  ['monitor','popup','print','download'].forEach(function(key){
+    var box = document.querySelector('[data-list="'+key+'"]');
+    if (!box) return;
+    box.innerHTML = '';
+    var rows = targetsFor(key);
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">还没有会话，点「刷新列表」读取</div>';
+      return;
+    }
+    rows.forEach(function(t){
+      var row = document.createElement('div');
+      row.className = 'row' + (t[key] ? ' on' : '');
+      row.innerHTML = '<div class="cb">' + CHECK + '</div>'
+        + '<span class="row-name" title="' + (t.name || '').replace(/"/g,'&quot;') + '">' + (t.name || '未命名') + '</span>'
+        + '<span class="row-tag">' + (t.kind === 'user' ? '单聊' : '群') + '</span>'
+        + (t.memberCount ? '<span class="row-count">' + t.memberCount + '人</span>' : '');
+      row.addEventListener('click', function(){ toggleTarget(t.id, key); });
+      box.appendChild(row);
+    });
+  });
+  document.getElementById('popupCount').textContent = S.targets.filter(function(t){ return t.popup; }).length + ' 项';
+  document.getElementById('printCount').textContent = S.targets.filter(function(t){ return t.print; }).length + ' 项';
+  document.getElementById('downloadCount').textContent = S.targets.filter(function(t){ return t.download; }).length + ' 项';
+  document.getElementById('navBadge').textContent = S.targets.filter(function(t){ return t.monitor; }).length;
+}
+
+function toggleTarget(id, key){
+  var t = S.targets.filter(function(x){ return x.id === id; })[0];
+  if (!t) return;
+  t.userSet = true;
+  if (key === 'monitor') {
+    t.monitor = !t.monitor;
+    if (!t.monitor) { t.popup = false; t.print = false; t.download = false; }
+  } else {
+    t[key] = !t[key];
+    if (t[key]) t.monitor = true;
+  }
+  renderTargets();
+  saveAll(true);
+}
+
+/* ================= 渲染：格式对号 ================= */
+function renderFormatGrid(boxId, list, all, onChange){
+  var grid = document.getElementById(boxId);
+  if (!grid) return;
+  grid.innerHTML = '';
+  all.forEach(function(f){
+    var on = list.indexOf(f) >= 0;
+    var el = document.createElement('div');
+    el.className = 'fmt' + (on ? ' on' : '');
+    el.innerHTML = '<div class="cb">' + CHECK + '</div><span>' + f + '</span>';
+    el.addEventListener('click', function(){
+      var i = list.indexOf(f);
+      if (i >= 0) list.splice(i, 1); else list.push(f);
+      renderFormatGrid(boxId, list, all, onChange);
+      onChange();
+    });
+    grid.appendChild(el);
+  });
+}
+function renderFormats(){
+  renderFormatGrid('printFormatGrid', S.printExt, ALL_FORMATS, function(){ saveAll(true); document.getElementById('fmtCount').textContent = '已选 ' + S.printExt.length + ' 种'; });
+  renderFormatGrid('dlFormatGrid', S.downloadExt, DL_FORMATS, function(){ saveAll(true); document.getElementById('dlFmtCount').textContent = '已选 ' + S.downloadExt.length + ' 种'; });
+  document.getElementById('fmtCount').textContent = '已选 ' + S.printExt.length + ' 种';
+  document.getElementById('dlFmtCount').textContent = '已选 ' + S.downloadExt.length + ' 种';
+}
+
+/* ================= 渲染：打印机 ================= */
+function renderPrinters(){
+  var sel = document.getElementById('printerSelect');
+  sel.innerHTML = '';
+  var optAuto = document.createElement('option');
+  optAuto.value = '';
+  optAuto.textContent = '跟随系统默认';
+  sel.appendChild(optAuto);
+  S.printers.forEach(function(p){
+    var o = document.createElement('option');
+    o.value = p.name;
+    o.textContent = p.name + (p.default ? '（默认）' : '');
+    sel.appendChild(o);
+  });
+  sel.value = S.printer || '';
+  document.getElementById('printerLabel').textContent = S.printer
+    ? S.printer
+    : ('跟随系统默认' + (S.systemDefault ? '（' + S.systemDefault + '）' : ''));
+  document.getElementById('printerState').textContent = S.systemDefault ? '系统默认：' + S.systemDefault : '就绪';
+}
+
+/* ================= 渲染：授权 ================= */
+function fmtTime(iso){
+  if (!iso) return '—';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  function p(n){ return n < 10 ? '0' + n : '' + n; }
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function renderAuth(){
+  var a = S.auth || {};
+  var signed = !!a.authenticated;
+  var pill = document.getElementById('authPill');
+  if (signed) { pill.textContent = '已授权'; pill.className = 'pill-ok'; }
+  else if (a.refreshExpired) { pill.textContent = '需重新登录'; pill.className = 'pill-warn'; }
+  else { pill.textContent = '未授权'; pill.className = 'pill-warn'; }
+
+  document.getElementById('authCorp').textContent = a.corp || '—';
+  document.getElementById('authUser').textContent = a.user || '—';
+  document.getElementById('authState').textContent = signed ? '已登录，监测正常' : (a.message || '未登录');
+  document.getElementById('authExpire').textContent = fmtTime(a.expiresAt);
+  document.getElementById('authRefresh').textContent = fmtTime(a.refreshExpiresAt);
+
+  // Signed in: only 退出授权 / 更换授权 are offered; the code panel is replaced by a status box.
+  document.getElementById('authActionsSigned').style.display = signed ? 'flex' : 'none';
+  document.getElementById('authActionsGuest').style.display = signed ? 'none' : 'flex';
+  document.getElementById('qrWrap').style.display = signed ? 'none' : 'flex';
+  document.getElementById('signedBox').style.display = signed ? 'flex' : 'none';
+
+  var dot = document.getElementById('runDot'), ft = document.getElementById('footDot');
+  if (dot) dot.className = 'dot' + (signed ? '' : ' off');
+  if (ft) ft.className = 'dot' + (signed ? '' : ' off');
+  document.getElementById('runText').textContent = signed ? '运行中' : '未授权';
+  document.getElementById('footText').textContent = signed ? '监测中' : '等待授权';
+  document.getElementById('ovAuth').textContent = signed ? (a.corp + ' · ' + a.user + ' · 已授权') : '未授权';
+}
+
+/* ================= 登录二维码 ================= */
+var loginTimer = null;
+var qrRequested = false;
+
+function ensureQr(){
+  // Not signed in? Ask the host for a scan code right away - no button press needed.
+  if (S.auth && S.auth.authenticated) return;
+  if (qrRequested) return;
+  qrRequested = true;
+  post('authLogin');
+}
+
+function showLoginState(st){
+  if (st.status === 'success') qrRequested = false;
+  if (S.auth && S.auth.authenticated) return;
+  var img = document.getElementById('qrImg');
+  var code = document.getElementById('qrCode');
+  var tip = document.getElementById('qrTip');
+  var cnt = document.getElementById('qrCount');
+  if (st.status === 'starting') {
+    img.innerHTML = '<span>正在获取二维码…</span>';
+    code.style.display = 'none'; cnt.textContent = ''; tip.textContent = '请稍候';
+  } else if (st.status === 'code') {
+    if (currentView !== 'account') {
+      switchView('account');
+      toast('需要登录钉钉，已生成二维码');
+    }
+    if (st.qr) img.innerHTML = '<img src="' + st.qr + '" alt="二维码">';
+    else img.innerHTML = '<span>二维码生成失败，请使用下方授权码</span>';
+    code.style.display = 'block';
+    code.textContent = st.code || '';
+    tip.innerHTML = '用手机钉钉扫码登录<br><span style="opacity:.7">或在钉钉里输入下方授权码</span>';
+    startCountdown(st.expiresIn || 900);
+  } else if (st.status === 'waiting') {
+    tip.innerHTML = '已扫码，请在手机上确认登录…';
+  } else if (st.status === 'success') {
+    img.innerHTML = '<span style="color:#18A058">登录成功</span>';
+    code.style.display = 'none'; cnt.textContent = ''; tip.textContent = '已重新授权，监测已恢复';
+    stopCountdown();
+    setTimeout(function(){ post('authQuery'); }, 800);
+  } else if (st.status === 'failed') {
+    img.innerHTML = '<span style="color:#D93F3F">' + (st.message || '登录失败') + '</span>';
+    code.style.display = 'none'; cnt.textContent = '';
+    tip.textContent = '点「刷新二维码」重试';
+    stopCountdown();
+    qrRequested = false;
+  }
+}
+function startCountdown(sec){
+  stopCountdown();
+  var el = document.getElementById('qrCount');
+  var n = sec;
+  el.textContent = '二维码 ' + Math.floor(n/60) + ' 分钟内有效';
+  loginTimer = setInterval(function(){
+    n -= 1;
+    if (n <= 0) {
+      stopCountdown();
+      el.textContent = '二维码已过期，请刷新';
+      qrRequested = false;
+      return;
+    }
+    el.textContent = '剩余 ' + Math.floor(n/60) + ':' + (n%60 < 10 ? '0' : '') + (n%60);
+  }, 1000);
+}
+function stopCountdown(){ if (loginTimer) { clearInterval(loginTimer); loginTimer = null; } }
+
+/* ================= 授权功能 ================= */
+var CAP_USES = {
+  messages:'读取单聊与群聊的新消息 → 决定弹窗、打印、下载是否触发',
+  files:'下载会话里收到的文件 → 按账户/会话/日期归档到本机，并可自动打印',
+  chats:'读取群列表与群人数 → 监测对象列表里的群信息',
+  contacts:'查询成员姓名与部门 → 弹窗与明细里显示发送人',
+  calendar:'读取日程与闲忙 → 供后续日程提醒使用',
+  docs:'访问钉钉文档、知识库与钉盘目录 → 抓取共享文件'
+};
+var capSelected = null;
+
+function capScopeText(key){
+  var authed = S.auth && S.auth.authenticated;
+  var groups = S.targets.filter(function(t){ return t.kind !== 'user'; }).length;
+  var users = S.targets.filter(function(t){ return t.kind === 'user'; }).length;
+  if (!authed) return '登录后可读取';
+  if (key === 'messages') return '单聊 ' + users + ' 个 · 群聊 ' + groups + ' 个';
+  if (key === 'chats') return '群聊 ' + groups + ' 个';
+  if (key === 'files') return '群 ' + groups + ' 个的群文件';
+  if (key === 'contacts') return '本组织通讯录';
+  if (key === 'calendar') return '本人日程与闲忙';
+  if (key === 'docs') return '我的钉盘、文档与知识库';
+  return '—';
+}
+
+// 每项能力实际覆盖哪些对象：会话类能力直接列出已读取到的会话
+function capObjects(key){
+  var authed = S.auth && S.auth.authenticated;
+  if (!authed) return null;
+  var groups = S.targets.filter(function(t){ return t.kind !== 'user'; });
+  var users = S.targets.filter(function(t){ return t.kind === 'user'; });
+  var list, label;
+  if (key === 'messages') { list = users.concat(groups); label = '已读取的会话（' + list.length + '）'; }
+  else if (key === 'files' || key === 'chats') { list = groups; label = '可访问的群（' + list.length + '）'; }
+  else return null;
+  var names = list.slice(0, 12).map(function(t){ return t.name || '未命名'; });
+  if (list.length > 12) names.push('…等 ' + list.length + ' 个');
+  return { label: label, items: names, empty: '暂无会话，可在「监测对象」里刷新列表' };
+}
+
+function renderCaps(){
+  var nav = document.getElementById('capNav');
+  if (!nav) return;
+  nav.innerHTML = '';
+  (S.capabilities || []).forEach(function(c){
+    var el = document.createElement('div');
+    el.className = 'cap-nav-item' + (capSelected === c.key ? ' active' : '');
+    el.innerHTML = '<span>' + c.name + '</span><span class="state' + (c.enabled ? '' : ' off') + '">' + (c.enabled ? '开启' : '关闭') + '</span>';
+    el.addEventListener('click', function(){ capSelected = c.key; renderCaps(); });
+    nav.appendChild(el);
+  });
+  if (!S.capabilities || !S.capabilities.length) {
+    document.getElementById('capDetail').innerHTML = '<div class="empty">—</div>';
+    return;
+  }
+  if (!capSelected) capSelected = S.capabilities[0].key;
+  var cur = S.capabilities.filter(function(c){ return c.key === capSelected; })[0];
+  if (!cur) { cur = S.capabilities[0]; capSelected = cur.key; }
+  var detail = document.getElementById('capDetail');
+  detail.innerHTML = '<div class="cap-crumb"><span class="crumb-link" id="capBack">授权功能目录</span><span class="crumb-sep">/</span><span>' + cur.name + '</span></div>'
+    + '<h4>' + cur.name + '</h4>'
+    + '<div class="desc">' + cur.desc + '</div>'
+    + '<div class="cap-meta"><span class="lbl">权限点</span><code>' + (cur.perm || '—') + '</code></div>'
+    + '<div class="cap-meta"><span class="lbl">可访问范围</span><span>' + capScopeText(cur.key) + '</span></div>'
+    + '<div class="cap-meta"><span class="lbl">用途</span><span>' + (CAP_USES[cur.key] || '—') + '</span></div>';
+
+  var backEl = document.getElementById('capBack');
+  if (backEl) backEl.addEventListener('click', function(){ switchView('caps'); });
+
+  // 明细：这项能力当前实际覆盖的对象
+  var objs = capObjects(cur.key);
+  if (objs) {
+    var box = document.createElement('div');
+    box.className = 'cap-items';
+    box.innerHTML = '<div class="hd">' + objs.label + '</div><div class="chips">'
+      + (objs.items.length ? objs.items.map(function(t){ return '<span class="chip" title="' + (t || '').replace(/"/g,'&quot;') + '">' + t + '</span>'; }).join('')
+        : '<span class="chip">' + objs.empty + '</span>')
+      + '</div>';
+    detail.appendChild(box);
+  }
+
+  var row = document.createElement('div');
+  row.className = 'switch-row';
+  row.style.borderBottom = 'none';
+  row.innerHTML = '<div class="switch-info"><span class="switch-title">允许本程序使用「' + cur.name + '」</span>'
+    + '<span class="switch-sub">关闭后立即生效，不需要重启程序</span></div>'
+    + '<div class="sw' + (cur.enabled ? ' on' : '') + '"></div>';
+  row.querySelector('.sw').addEventListener('click', function(){
+    cur.enabled = !cur.enabled;
+    renderCaps();
+    saveAll(true);
+    toast(cur.enabled ? ('已开启 ' + cur.name) : ('已关闭 ' + cur.name));
+  });
+  detail.appendChild(row);
+
+  if (cur.affects && TITLES[cur.affects]) {
+    var jump = document.createElement('div');
+    jump.style.marginTop = '10px';
+    var b = document.createElement('button');
+    b.className = 'btn sm';
+    b.innerHTML = '<span>打开「' + TITLES[cur.affects][0] + '」</span>';
+    b.addEventListener('click', function(){ switchView(cur.affects); });
+    jump.appendChild(b);
+    detail.appendChild(jump);
+  }
+}
+
+/* ================= 日志 ================= */
+function refreshLogs(){ post('logs'); }
+function renderLogs(text){
+  var box = document.getElementById('logBox');
+  if (!text) { box.innerHTML = '<span style="color:var(--faint)">暂无日志</span>'; return; }
+  var lines = text.split(/\r?\n/).filter(function(l){ return l.trim(); }).slice(-300);
+  box.innerHTML = lines.map(function(l){
+    var cls = '';
+    if (/error|failed|异常|失败/i.test(l)) cls = 'err';
+    else if (/skip|warn|未勾选/i.test(l)) cls = 'warn';
+    else if (/printed|downloaded|ok|started|成功/i.test(l)) cls = 'ok';
+    var m = l.match(/^\[([^\]]+)\]/);
+    if (m) l = '<span class="t">[' + m[1] + ']</span>' + l.slice(m[0].length);
+    return '<div class="' + cls + '">' + l + '</div>';
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+/* ================= 状态应用 ================= */
+var viewRestored = false;
+function applyState(s){
+  if (s.version) { S.version = s.version; document.getElementById('verText').textContent = 'v' + s.version; }
+  if (typeof s.systemDark === 'boolean') S.systemDark = s.systemDark;
+  if (s.theme) applyTheme(s.theme, false);
+  if (typeof s.printer === 'string') S.printer = s.printer;
+  if (s.printers) S.printers = s.printers;
+  if (s.systemDefault) S.systemDefault = s.systemDefault;
+  if (s.printExt) S.printExt = s.printExt.slice();
+  if (s.downloadExt) S.downloadExt = s.downloadExt.slice();
+  if (typeof s.downloadDir === 'string') S.downloadDir = s.downloadDir;
+  if (s.targets) S.targets = s.targets;
+  if (typeof s.autostart === 'boolean') { S.autostart = s.autostart; document.getElementById('swAuto').classList.toggle('on', s.autostart); }
+  if (s.minimizeToTray !== undefined) { S.minimizeToTray = s.minimizeToTray; document.getElementById('swTray').classList.toggle('on', s.minimizeToTray); }
+  if (s.showTargetsNav === undefined || s.showTargetsNav === null) s.showTargetsNav = false;
+  S.showTargetsNav = !!s.showTargetsNav;
+  document.getElementById('navTargets').style.display = S.showTargetsNav ? '' : 'none';
+  document.getElementById('swShowTargets').classList.toggle('on', S.showTargetsNav);
+  document.getElementById('targetsHiddenTip').style.display = S.showTargetsNav ? 'none' : 'block';
+  if (!S.showTargetsNav && currentView === 'targets' && !viewRestored) switchView('overview');
+  if (s.guard) {
+    S.guard = s.guard;
+    var st = document.getElementById('guardState');
+    var btn = document.getElementById('btnGuard');
+    if (s.guard.installed) {
+      st.className = 'status-line';
+      st.innerHTML = '<span class="dot"></span><span>已安装</span>';
+      btn.innerHTML = '<span>卸载</span>';
+      btn.setAttribute('data-mode', 'remove');
+      document.getElementById('ovGuard').textContent = '已安装 · 登录自启 · 崩溃重试';
+    } else {
+      st.className = 'status-line warn';
+      st.innerHTML = '<span class="dot" style="background:var(--warn)"></span><span>未安装</span>';
+      btn.innerHTML = '<span>安装</span>';
+      btn.setAttribute('data-mode', 'install');
+      document.getElementById('ovGuard').textContent = '未安装';
+    }
+  }
+  if (s.auth) { S.auth = s.auth; renderAuth(); if (!s.auth.authenticated && currentView === 'account') ensureQr(); }
+  if (s.capabilities) { S.capabilities = s.capabilities; if (currentView === 'caps') renderCaps(); }
+  if (s.stats) {
+    document.getElementById('stMonitor').innerHTML = s.stats.monitored + '<em>/ ' + s.stats.total + '</em>';
+    document.getElementById('stPopup').innerHTML = (s.stats.popups || 0) + '<em>次</em>';
+    document.getElementById('stPrint').innerHTML = (s.stats.prints || 0) + '<em>份</em>';
+    document.getElementById('stDownload').innerHTML = (s.stats.downloads || 0) + '<em>份</em>';
+    document.getElementById('stMonitorNote').textContent = s.stats.targetNames || '—';
+    document.getElementById('stDownloadNote').textContent = S.downloadDir ? '保存到下载目录' : '—';
+  }
+  renderTargets();
+  renderFormats();
+  renderPrinters();
+  document.getElementById('ovPrinter').textContent = S.printer || ('跟随系统默认' + (S.systemDefault ? '：' + S.systemDefault : ''));
+  document.getElementById('ovFormats').textContent = S.printExt.length + ' 种';
+  document.getElementById('ovAuto').textContent = S.autostart ? '已开启' : '关闭（守护任务代管）';
+  document.getElementById('ovDownloadDir').textContent = S.downloadDir || '—';
+  document.getElementById('dlDirLabel').textContent = S.downloadDir || '—';
+
+  applyAuthGate();
+  if (currentView === 'caps') renderCaps();
+  if (S.auth && S.auth.authenticated &&
+      (currentView === 'contacts' || currentView === 'chats' || currentView === 'calendar' || currentView === 'drive')) {
+    loadData(currentView);
+  }
+
+  // Reopen on the page the user last used.
+  if (!viewRestored) {
+    viewRestored = true;
+    if (s.lastView && TITLES[s.lastView] && s.lastView !== currentView) {
+      restoringView = true;
+      switchView(s.lastView);
+      restoringView = false;
+    }
+  }
+}
+
+/* ================= 事件绑定 ================= */
+document.getElementById('swAuto').addEventListener('click', function(){
+  S.autostart = !S.autostart;
+  this.classList.toggle('on', S.autostart);
+  post('setAutostart', {value:S.autostart});
+});
+document.getElementById('swTray').addEventListener('click', function(){
+  S.minimizeToTray = !S.minimizeToTray;
+  this.classList.toggle('on', S.minimizeToTray);
+  saveAll(true);
+});
+document.getElementById('printerSelect').addEventListener('change', function(){
+  S.printer = this.value;
+  renderPrinters();
+  saveAll(true);
+});
+document.getElementById('fmtAll').addEventListener('click', function(){
+  S.printExt = ALL_FORMATS.slice();
+  renderFormats();
+  saveAll(true);
+});
+document.getElementById('fmtNone').addEventListener('click', function(){
+  S.printExt = [];
+  renderFormats();
+  saveAll(true);
+});
+document.getElementById('dlFmtAll').addEventListener('click', function(){
+  S.downloadExt = DL_FORMATS.slice();
+  renderFormats();
+  saveAll(true);
+});
+document.getElementById('dlFmtNone').addEventListener('click', function(){
+  S.downloadExt = [];
+  renderFormats();
+  saveAll(true);
+});
+document.getElementById('swShowTargets').addEventListener('click', function(){
+  S.showTargetsNav = !S.showTargetsNav;
+  this.classList.toggle('on', S.showTargetsNav);
+  document.getElementById('navTargets').style.display = S.showTargetsNav ? '' : 'none';
+  document.getElementById('targetsHiddenTip').style.display = S.showTargetsNav ? 'none' : 'block';
+  saveAll(true);
+  toast(S.showTargetsNav ? '已显示「监测对象」' : '已从目录中隐藏「监测对象」');
+});
+document.getElementById('btnPickDir').addEventListener('click', function(){ post('chooseDownloadDir'); });document.getElementById('btnOpenDir').addEventListener('click', function(){ post('openDownloadDir'); });
+document.getElementById('btnGuard').addEventListener('click', function(){
+  var mode = this.getAttribute('data-mode') || 'install';
+  if (mode === 'install') {
+    confirmBox('安装守护任务', '将创建计划任务：登录 Windows 后自动运行，进程异常退出 1 分钟后自动拉起。安装时会弹出系统授权窗口，请点「是」。', '安装', function(){
+      post('guardInstall');
+    });
+  } else {
+    confirmBox('卸载守护任务', '卸载后程序不再开机自启，也不会在崩溃后自动恢复。确定卸载吗？', '卸载', function(){
+      post('guardRemove');
+    });
+  }
+});
+document.getElementById('btnLogin').addEventListener('click', function(){
+  qrRequested = true;
+  showLoginState({status:'starting'});
+  post('authLogin');
+});
+document.getElementById('btnInWindow').addEventListener('click', function(){
+  showLoginState({status:'starting'});
+  post('authLoginInWindow');
+});
+document.getElementById('btnRefreshAuth').addEventListener('click', function(){ post('authQuery'); });
+document.getElementById('btnClearLocal').addEventListener('click', function(){
+  confirmBox('清空本地数据', '将删除本机保存的监测对象列表、会话读取进度和缓存的账户名，等于把残留信息彻底清掉。确定继续吗？', '清空', function(){
+    post('authLogout');
+    setTimeout(function(){ post('authQuery'); }, 1500);
+  });
+});
+document.getElementById('btnLogout').addEventListener('click', function(){
+  confirmBox('退出授权', '退出后将清除本机钉钉登录态，监测会暂停，直到重新扫码登录。确定退出吗？', '退出授权', function(){
+    qrRequested = false;
+    post('authLogout');
+    setTimeout(function(){ post('authQuery'); }, 1500);
+  });
+});
+document.getElementById('btnRelogin').addEventListener('click', function(){
+  confirmBox('更换授权', '将退出当前钉钉账号并生成新的二维码，然后用另一个账号扫码登录。继续吗？', '更换授权', function(){
+    qrRequested = true;
+    showLoginState({status:'starting'});
+    post('authRelogin');
+  });
+});
+document.getElementById('btnRefreshTargets').addEventListener('click', function(){
+  toast('正在读取会话列表…');
+  post('refreshTargets');
+});
+document.getElementById('btnTargetAll').addEventListener('click', function(){
+  S.targets.forEach(function(t){ t.monitor = true; t.userSet = true; });
+  renderTargets(); saveAll(true);
+});
+document.getElementById('btnTargetNone').addEventListener('click', function(){
+  S.targets.forEach(function(t){ t.monitor = false; t.popup = false; t.print = false; t.download = false; t.userSet = true; });
+  renderTargets(); saveAll(true);
+});
+document.getElementById('btnLogRefresh').addEventListener('click', refreshLogs);
+document.getElementById('btnLogOpen').addEventListener('click', function(){ post('openLog'); });
+document.getElementById('btnMin').addEventListener('click', function(){ post('minimize'); });
+document.getElementById('btnClose').addEventListener('click', function(){ post('closeWindow'); });
+
+/* 拖动窗口：顶栏与左下角标题区都能拖 */
+document.querySelectorAll('.drag').forEach(function(el){
+  el.addEventListener('mousedown', function(e){
+    if (e.button !== 0) return;
+    if (e.target.closest('.seg, .win-btn, .btn, .sw, select')) return;
+    post('dragStart');
+  });
+});
+
+function saveAll(silent){
+  post('saveSettings', {
+    theme: S.theme,
+    printer: S.printer,
+    printExt: S.printExt,
+    downloadExt: S.downloadExt,
+    targets: S.targets,
+    minimizeToTray: S.minimizeToTray,
+    showTargetsNav: S.showTargetsNav,
+    capabilities: S.capabilities
+  });
+  if (!silent) toast('已保存');
+}
+
+/* ================= 宿主回调 ================= */
+window.__dtm = {
+  applyState: function(json){ try { applyState(typeof json === 'string' ? JSON.parse(json) : json); } catch(e) { console.error(e); } },
+  loginState: function(json){ try { showLoginState(typeof json === 'string' ? JSON.parse(json) : json); } catch(e) {} },
+  logs: function(text){ renderLogs(text); },
+  toast: function(text, isErr){ toast(text, isErr); },
+  targetsUpdated: function(json){
+    try {
+      var data = typeof json === 'string' ? JSON.parse(json) : json;
+      if (data.targets) { S.targets = data.targets; renderTargets(); }
+      toast('会话列表已更新');
+    } catch(e) {}
+  },
+  dataResult: function(json){
+    try {
+      var d = typeof json === 'string' ? JSON.parse(json) : json;
+      DATA[d.what] = d;
+      renderData(d.what, d);
+      if (d.what === 'chats' && currentView === 'chats') renderData('chats', d);
+    } catch(e) {}
+  }
+};
+
+document.getElementById('btnContactsReload').addEventListener('click', function(){ loadData('contacts', true); });
+document.getElementById('btnChatsReload').addEventListener('click', function(){ loadData('chats', true); });
+document.getElementById('btnCalReload').addEventListener('click', function(){ loadData('calendar', true); });
+document.getElementById('btnDriveReload').addEventListener('click', function(){ loadData('drive', true); });
+
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener('message', function(ev){
+    var d = ev.data;
+    if (!d || !d.type) return;
+    if (d.type === 'state') window.__dtm.applyState(d.payload);
+    else if (d.type === 'loginState') window.__dtm.loginState(d.payload);
+    else if (d.type === 'logs') window.__dtm.logs(d.payload);
+    else if (d.type === 'toast') window.__dtm.toast(d.payload.text, d.payload.error);
+    else if (d.type === 'targetsUpdated') window.__dtm.targetsUpdated(d.payload);
+    else if (d.type === 'dataResult') window.__dtm.dataResult(d.payload);
+  });
+}
+
+try {
+  var saved = localStorage.getItem('dtm-theme');
+  if (saved) applyTheme(saved, false);
+} catch(e) {}
+
+post('ready');
+</script>
+</body>
+</html>

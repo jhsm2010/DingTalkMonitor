@@ -33,9 +33,33 @@ function Get-DownloadExt($settings) {
 function Get-DownloadDir($settings) {
     $dir = ''
     if ($settings -and $settings.downloadDir) { $dir = [string]$settings.downloadDir }
-    if (-not $dir) { $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }
+    if (-not $dir) {
+        # Everything DingTalk-related is collected under Downloads\DingTalk\<account>\...
+        $dir = Join-Path (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads') 'DingTalk'
+    }
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     return $dir
+}
+
+# One log per signed-in account, so switching accounts never shows another account's history.
+function Get-LogPath($settings) {
+    $acct = ''
+    if ($settings -and $settings.account) { $acct = [string]$settings.account }
+    $slug = ($acct -replace '[^\w\u4e00-\u9fa5]', '').Trim()
+    if ($slug) { return (Join-Path $PSScriptRoot ('watch-' + $slug + '.log')) }
+    return (Join-Path $PSScriptRoot 'watch.log')
+}
+
+function Get-PollSeconds($settings) {
+    $n = 10
+    if ($settings) {
+        if ($settings.PSObject.Properties.Name -contains 'pollSeconds' -and $settings.pollSeconds) {
+            try { $n = [int]$settings.pollSeconds } catch { $n = 10 }
+        }
+    }
+    if ($n -lt 5) { $n = 5 }
+    if ($n -gt 600) { $n = 600 }
+    return $n
 }
 
 # Files are filed as <root>\<account>\<conversation>\<yyyy-MM-dd>\<name>, so one account's
@@ -94,7 +118,7 @@ function Save-State($path, $lastTime, $ids) {
 }
 
 function Write-Log($msg) {
-    try { Add-Content -LiteralPath $Log -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg) -Encoding UTF8 } catch { }
+    try { Add-Content -LiteralPath $script:Log -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg) -Encoding UTF8 } catch { }
 }
 
 # Message history is a map: id -> @{ print = $true/false; download = $true/false }.
@@ -210,6 +234,8 @@ while ($true) {
     $printExt = Get-PrintExt $settings
     $downloadExt = Get-DownloadExt $settings
     $dlDir = Get-DownloadDir $settings
+    $pollSec = Get-PollSeconds $settings
+    $script:Log = Get-LogPath $settings
     $popupLines = @()
     $jobs = @()
 
@@ -223,13 +249,13 @@ while ($true) {
         if ($null -ne $caps.files -and $caps.files -eq $false) { $capFiles = $false }
     }
     if (-not $capMessages) {
-        Start-Sleep -Seconds 10
+        Start-Sleep -Seconds $pollSec
         continue
     }
 
     if (-not $settings -or -not $settings.targets) {
         Write-Log "no targets configured, waiting"
-        Start-Sleep -Seconds 10
+        Start-Sleep -Seconds $pollSec
         continue
     }
 
@@ -392,5 +418,5 @@ while ($true) {
         try { $sh = New-Object -ComObject WScript.Shell; $sh.Popup($text, 25, "钉钉消息提醒", 64) | Out-Null } catch { }
         Write-Log ("NOTIFY " + ($popupLines -join ' | '))
     }
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds $pollSec
 }

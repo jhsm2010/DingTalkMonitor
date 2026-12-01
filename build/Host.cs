@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.2.1";
+    const string Version = "1.3.0";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -396,7 +396,7 @@ static class Program
         ContextMenu menu = new ContextMenu();
         menu.MenuItems.Add("显示主界面", delegate { ShowMain(); });
         menu.MenuItems.Add("-");
-        menu.MenuItems.Add("打开日志", delegate { OpenPath(Path.Combine(scriptDir, "watch.log")); });
+        menu.MenuItems.Add("打开日志", delegate { OpenPath(LogFilePath()); });
         menu.MenuItems.Add("打开下载文件夹", delegate { OpenPath(Path.Combine(baseDir, "downloads")); });
         menu.MenuItems.Add("重启监测", delegate { RestartChild(); Notify("监测已重启"); });
         menu.MenuItems.Add("-");
@@ -422,6 +422,32 @@ static class Program
 
     // ---------- settings ----------
     static string SettingsPath() { return Path.Combine(scriptDir, "settings.json"); }
+
+    // Per-account runtime log: watch-<slug>.log. Switching accounts switches the file, so one
+    // account's conversation activity is never shown under another account.
+    static string AccountSlug()
+    {
+        try
+        {
+            Dictionary<string, object> s = ReadSettings();
+            string acct = s.ContainsKey("account") && s["account"] != null ? Convert.ToString(s["account"]) : "";
+            StringBuilder sb = new StringBuilder();
+            foreach (char ch in acct)
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '_') sb.Append(ch);
+                if (sb.Length >= 24) break;
+            }
+            return sb.ToString();
+        }
+        catch { return ""; }
+    }
+
+    static string LogFilePath()
+    {
+        string slug = AccountSlug();
+        if (string.IsNullOrEmpty(slug)) return Path.Combine(scriptDir, "watch.log");
+        return Path.Combine(scriptDir, "watch-" + slug + ".log");
+    }
 
     static Dictionary<string, object> ReadSettings()
     {
@@ -505,11 +531,12 @@ static class Program
     {
         Dictionary<string, object> s = ReadSettings();
         string dir = s.ContainsKey("downloadDir") && s["downloadDir"] != null ? Convert.ToString(s["downloadDir"]) : "";
-        if (string.IsNullOrEmpty(dir))
-        {
-            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            dir = Path.Combine(profile, "Downloads");
-        }
+        string dl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        string ding = Path.Combine(dl, "DingTalk");
+        if (string.IsNullOrEmpty(dir)) return ding;
+        // Earlier builds saved straight into Downloads; move such a root under DingTalk so
+        // every account stays collected in one folder.
+        if (string.Equals(dir.TrimEnd('\\'), dl.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return ding;
         return dir;
     }
 
@@ -614,6 +641,15 @@ static class Program
         st["printExt"] = ReadPrintExt();
         st["downloadExt"] = ReadDownloadExt();
         st["downloadDir"] = DownloadDir();
+        int pollSec = 10;
+        if (s.ContainsKey("pollSeconds") && s["pollSeconds"] != null)
+        {
+            try { pollSec = Convert.ToInt32(s["pollSeconds"]); } catch { pollSec = 10; }
+        }
+        if (pollSec < 5) pollSec = 5;
+        if (pollSec > 600) pollSec = 600;
+        st["pollSeconds"] = pollSec;
+        st["account"] = s.ContainsKey("account") && s["account"] != null ? s["account"] : "";
         st["systemDark"] = SystemUsesDarkTheme();
         st["lastView"] = s.ContainsKey("lastView") && s["lastView"] != null ? Convert.ToString(s["lastView"]) : "";
         st["showTargetsNav"] = !s.ContainsKey("showTargetsNav") || s["showTargetsNav"] == null ? false : Convert.ToBoolean(s["showTargetsNav"]);
@@ -654,7 +690,7 @@ static class Program
         int prints = 0, popups = 0, downloads = 0;
         try
         {
-            string logFile = Path.Combine(scriptDir, "watch.log");
+            string logFile = LogFilePath();
             if (File.Exists(logFile))
             {
                 string today = DateTime.Now.ToString("yyyy-MM-dd");
@@ -681,8 +717,8 @@ static class Program
         // key, name, description, permission scope, page affected by the switch
         string[,] defs = {
             {"messages","消息读取","读取所勾选单聊与群聊的新消息，用于桌面提醒、自动打印和下载触发","chat:message:read","popup"},
-            {"files","群文件下载","下载会话中收到的文件，按「账户 / 会话名 / 日期」归档到本机","drive:file:download","download"},
-            {"chats","群聊管理","读取群列表、群成员与群人数，用于监测对象列表","chat:group:read","targets"},
+            {"files","文件下载","下载会话中收到的文件，按「账户 / 组织 / 会话 / 日期」归档到本机","drive:file:download","download"},
+            {"chats","群聊信息","读取群列表、群成员与群人数，用于监测对象列表","chat:group:read","targets"},
             {"contacts","通讯录","查询组织成员、部门与人员关系，用于显示发送人","contact:user:read",""},
             {"calendar","日程","读取日程与闲忙信息，供日程提醒使用","calendar:event:read",""},
             {"docs","云盘与文档","访问钉钉文档、知识库与钉盘目录，用于抓取共享文件","storage:file:read",""}
@@ -877,7 +913,7 @@ static class Program
                     PushLogs();
                     break;
                 case "openLog":
-                    OpenPath(Path.Combine(scriptDir, "watch.log"));
+                    OpenPath(LogFilePath());
                     break;
                 case "minimize":
                     if (mainForm != null) mainForm.BeginInvoke((MethodInvoker)delegate { mainForm.WindowState = FormWindowState.Minimized; });
@@ -963,7 +999,7 @@ static class Program
         {
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "选择群文件下载保存的文件夹";
+                dlg.Description = "选择自动下载保存的文件夹";
                 string cur = DownloadDir();
                 try { if (Directory.Exists(cur)) dlg.SelectedPath = cur; } catch { }
                 if (dlg.ShowDialog(mainForm) != DialogResult.OK) return;
@@ -1027,6 +1063,13 @@ static class Program
         if (msg.ContainsKey("printExt") && msg["printExt"] != null) s["printExt"] = msg["printExt"];
         if (msg.ContainsKey("downloadExt") && msg["downloadExt"] != null) s["downloadExt"] = msg["downloadExt"];
         if (msg.ContainsKey("downloadDir") && msg["downloadDir"] != null) s["downloadDir"] = msg["downloadDir"];
+        if (msg.ContainsKey("pollSeconds") && msg["pollSeconds"] != null)
+        {
+            int sec = Convert.ToInt32(msg["pollSeconds"]);
+            if (sec < 5) sec = 5;
+            if (sec > 600) sec = 600;
+            s["pollSeconds"] = sec;
+        }
         if (msg.ContainsKey("showTargetsNav") && msg["showTargetsNav"] != null) s["showTargetsNav"] = msg["showTargetsNav"];
         if (msg.ContainsKey("targets") && msg["targets"] != null)
         {
@@ -1863,7 +1906,7 @@ static class Program
         string text = "";
         try
         {
-            string f = Path.Combine(scriptDir, "watch.log");
+            string f = LogFilePath();
             if (File.Exists(f))
             {
                 string[] lines = File.ReadAllLines(f, Encoding.UTF8);

@@ -29,6 +29,7 @@ $cargs = @(
     "/reference:$libs\Microsoft.Web.WebView2.Core.dll",
     "/reference:$libs\Microsoft.Web.WebView2.WinForms.dll",
     '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
+    '/reference:System.Management.dll',
     "$build\Host.cs"
 )
 & $csc $cargs

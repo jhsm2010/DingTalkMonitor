@@ -206,6 +206,13 @@
     position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;font-family:var(--font);
   }
   .pill-ok{font-size:10px;color:var(--ok);background:rgba(24,160,88,.1);padding:2px 7px;border-radius:20px;flex:0 0 auto}
+  .inp{
+    background:var(--card-2);border:1px solid var(--border);border-radius:8px;
+    padding:8px 11px;font-size:12px;color:var(--text);font-family:var(--font);
+    outline:none;transition:border-color .15s;
+  }
+  .inp:focus{border-color:var(--accent)}
+  .inp::placeholder{color:var(--faint)}
   .pill-warn{font-size:10px;color:var(--warn);background:rgba(224,138,0,.14);padding:2px 7px;border-radius:20px;flex:0 0 auto}
 
   .formats{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
@@ -864,8 +871,26 @@
           </div>
           <div class="card-body">
             <div id="orgList"></div>
+            <div class="note" id="authErr" style="display:none;margin-top:10px;color:#D93F3F"></div>
             <div class="note" style="margin-top:10px">
               钉钉的每个二维码只授权<b>一个</b>组织。账号加入了多个组织时，点「添加组织」再扫一次，在钉钉授权页面上切换到另一个组织即可，每授权一个这里就多一条。点组织右侧按钮可以随时开启或关闭它的监测。
+            </div>
+            <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)">
+              <div class="switch-row" style="border-bottom:none;padding:0">
+                <div class="switch-info">
+                  <span class="switch-title">企业应用授权（企业组织必需）</span>
+                  <span class="switch-sub">内置应用只能授权个人组织。要监测企业组织，请在企业钉钉开放平台建一个内部应用，填 AppKey / AppSecret，每个企业填一套</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
+                <input class="inp" id="inpAppKey" placeholder="AppKey（dingxxxxxx）" style="flex:1;min-width:200px">
+                <input class="inp" id="inpAppSecret" type="password" placeholder="AppSecret" style="flex:1;min-width:200px">
+                <button class="btn primary" id="btnAppAuth"><span>用这个应用授权</span></button>
+                <button class="btn sm" id="btnAppOpen"><span>开放平台</span></button>
+              </div>
+              <div class="note" style="margin-top:8px">
+                开放平台 → 应用开发 → 企业内部应用 → 创建应用，记下 AppKey/AppSecret，并给应用开通「企业内机器人 / 通讯录 / 钉盘」等权限。
+              </div>
             </div>
           </div>
         </div>
@@ -1552,10 +1577,16 @@ function ensureQr(){
 }
 
 function showLoginState(st){
+  var wasAdding = addingOrg;
   if (st.status === 'success') { qrRequested = false; addingOrg = false; }
   if (st.status === 'failed') addingOrg = false;
+  var errBox = document.getElementById('authErr');
+  if (errBox) {
+    if (st.status === 'failed') { errBox.style.display = 'block'; errBox.textContent = '授权没完成：' + (st.message || '未知原因'); }
+    else if (st.status === 'starting' || st.status === 'code' || st.status === 'success') { errBox.style.display = 'none'; errBox.textContent = ''; }
+  }
   // While already signed in the QR panel stays hidden - unless the user is adding another org.
-  if (S.auth && S.auth.authenticated && !addingOrg) return;
+  if (S.auth && S.auth.authenticated && !wasAdding) return;
   var img = document.getElementById('qrImg');
   var code = document.getElementById('qrCode');
   var tip = document.getElementById('qrTip');
@@ -1907,6 +1938,27 @@ document.getElementById('btnRefreshOrgs').addEventListener('click', function(){
   post('refreshOrgs');
   toast('正在重新读取已授权组织…');
 });
+(function(){
+  var k = document.getElementById('inpAppKey');
+  var sec = document.getElementById('inpAppSecret');
+  try {
+    k.value = localStorage.getItem('dtm_appkey') || '';
+    sec.value = localStorage.getItem('dtm_appsecret') || '';
+  } catch(e) {}
+  document.getElementById('btnAppAuth').addEventListener('click', function(){
+    var ak = (k.value || '').trim(), sv = (sec.value || '').trim();
+    if (!ak || !sv) { toast('请先填 AppKey 和 AppSecret', true); return; }
+    if (!/^[A-Za-z0-9_\-]+$/.test(ak) || !/^[A-Za-z0-9_\-]+$/.test(sv)) { toast('AppKey / AppSecret 只能包含字母、数字、下划线和横线', true); return; }
+    try { localStorage.setItem('dtm_appkey', ak); localStorage.setItem('dtm_appsecret', sv); } catch(e) {}
+    addingOrg = true;
+    showLoginState({status:'starting'});
+    post('authLoginInWindow', {clientId: ak, clientSecret: sv});
+    toast('正在用企业应用发起授权，请在弹出的窗口里扫码并选择你的企业');
+  });
+  document.getElementById('btnAppOpen').addEventListener('click', function(){
+    post('openUrl', {url: 'https://open-dev.dingtalk.com/fe/app'});
+  });
+})();
 document.getElementById('btnClearLocal').addEventListener('click', function(){
   confirmBox('清空本地数据', '将删除本机保存的监测对象列表、会话读取进度和缓存的账户名，等于把残留信息彻底清掉。确定继续吗？', '清空', function(){
     post('authLogout');

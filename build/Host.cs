@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.3.2";
+    const string Version = "1.3.3";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -906,6 +906,12 @@ static class Program
                     StartDeviceLogin(false);
                     break;
                 case "authLoginInWindow":
+                    {
+                        // Optional enterprise app (AppKey/AppSecret) taken from the dialog; blank means
+                        // the built-in CLI app, which can only ever reach the personal org.
+                        pendingAuthClientId = msg.ContainsKey("clientId") ? Convert.ToString(msg["clientId"]).Trim() : "";
+                        pendingAuthClientSecret = msg.ContainsKey("clientSecret") ? Convert.ToString(msg["clientSecret"]).Trim() : "";
+                    }
                     StartDeviceLogin(true);
                     break;
                 case "authLogout":
@@ -1453,16 +1459,33 @@ static class Program
             // exactly which one was added (or warn that DingTalk stayed on the same org).
             System.Collections.Generic.List<string> orgsBefore = OrgNames();
 
-            // dws reports refusals on stderr and then exits with a non-zero code. Pipes can lose
-            // that text when the process dies, so the child writes everything to a file instead.
-            string authLogPath = Path.Combine(Path.GetDirectoryName(hostLog), "auth.log");
-            try { if (File.Exists(authLogPath)) File.Delete(authLogPath); } catch { }
+            // A unique file per attempt: a leftover cmd/dws from an earlier scan can still hold the
+            // previous log open, and sharing it made the redirect fail with exit code 1.
+            string authLogPath = Path.Combine(Path.GetDirectoryName(hostLog),
+                "auth-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+            CleanupOldAuthLogs(Path.GetDirectoryName(hostLog));
+            KillStaleAuthProcesses();
 
             // The poller is paused while authorizing so dws never holds two writers at once.
             StopChild();
 
-            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
-                "/c \"\"" + ResolveDws() + "\" auth login --device --no-browser > \"" + authLogPath + "\" 2>&1\"");
+            string loginArgs = "auth login --device --no-browser";
+            if (!string.IsNullOrEmpty(pendingAuthClientId) && Regex.IsMatch(pendingAuthClientId, @"^[A-Za-z0-9_\-]+$"))
+            {
+                loginArgs += " --client-id " + pendingAuthClientId;
+                if (!string.IsNullOrEmpty(pendingAuthClientSecret) && Regex.IsMatch(pendingAuthClientSecret, @"^[A-Za-z0-9_\-]+$"))
+                    loginArgs += " --client-secret " + pendingAuthClientSecret;
+                Log("device login with custom app " + pendingAuthClientId);
+            }
+
+            // A .bat wrapper is the reliable way to send stdout+stderr to a file; building the
+            // redirect straight into cmd.exe's /c argument breaks on the nested double quotes.
+            string authBat = Path.Combine(Path.GetDirectoryName(hostLog), "auth-run.bat");
+            File.WriteAllText(authBat,
+                "@echo off\r\n\"" + ResolveDws() + "\" " + loginArgs + " > \"" + authLogPath + "\" 2>&1\r\n",
+                new UTF8Encoding(false));
+
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \"" + authBat + "\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = baseDir;
@@ -1536,6 +1559,45 @@ static class Program
 
     static System.Threading.Timer authTailTimer;
     static int authLinesSeen;
+    // Enterprise app used for the current scan (empty = built-in CLI app).
+    static string pendingAuthClientId = "";
+    static string pendingAuthClientSecret = "";
+
+    static void CleanupOldAuthLogs(string dir)
+    {
+        try
+        {
+            foreach (string f in Directory.GetFiles(dir, "auth-*.log"))
+            {
+                try { if (DateTime.Now - File.GetLastWriteTime(f) > TimeSpan.FromDays(3)) File.Delete(f); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    // A previous scan that was abandoned can leave "dws auth login" running for up to 15 minutes,
+    // holding the CLI data lock; those must go before a new code is requested.
+    static void KillStaleAuthProcesses()
+    {
+        try
+        {
+            foreach (System.Management.ManagementObject mo in new System.Management.ManagementObjectSearcher(
+                "SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='dws.exe'").Get())
+            {
+                string cl = Convert.ToString(mo["CommandLine"]);
+                if (cl == null || cl.IndexOf("auth login", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                try
+                {
+                    int pid = Convert.ToInt32(mo["ProcessId"]);
+                    if (loginProc != null && !loginProc.HasExited && loginProc.Id == pid) continue;
+                    Process.GetProcessById(pid).Kill();
+                    Log("killed stale auth process " + pid);
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex) { Log("kill stale auth failed: " + ex.Message); }
+    }
 
     static void StartAuthLogTail(string path)
     {
@@ -1577,6 +1639,9 @@ static class Program
     static string FailureReason(string buffer)
     {
         if (string.IsNullOrEmpty(buffer)) return "未拿到授权结果，请再试一次";
+        // dws prints structured errors for auth failures: {"error":{"message":"..."}}
+        Match jm = Regex.Match(buffer, "\"message\"\\s*:\\s*\"([^\"]+)\"");
+        if (jm.Success) return jm.Groups[1].Value;
         string[] lines = buffer.Replace("\r", "").Split('\n');
         string last = "";
         for (int i = lines.Length - 1; i >= 0; i--)
@@ -1584,6 +1649,8 @@ static class Program
             string t = lines[i].Trim().Trim('●', '│', '╭', '╮', '╰', '╯', '─', ' ');
             if (t.Length < 4) continue;
             if (t.StartsWith("Step") || t.StartsWith("(polling") || t.Contains("polling ...")) continue;
+            if (t.StartsWith("Please open") || t.StartsWith("Or open") || t.StartsWith("link:")
+                || t.StartsWith("authorization code") || t.StartsWith("Authorization code")) continue;
             last = t;
             if (Regex.IsMatch(t, @"(?i)error|denied|invalid|expired|fail|not enabled|refus|拒绝|失败|未开通|无权限")) return t;
         }

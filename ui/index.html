@@ -859,12 +859,13 @@
               <span>已授权组织</span>
             </div>
             <span class="card-hint" id="orgHint">—</span>
-            <button class="btn sm" id="btnAddOrg" style="margin-left:8px"><span>添加组织</span></button>
+            <button class="btn sm" id="btnRefreshOrgs" style="margin-left:8px"><span>刷新</span></button>
+            <button class="btn sm" id="btnAddOrg" style="margin-left:6px"><span>添加组织</span></button>
           </div>
           <div class="card-body">
             <div id="orgList"></div>
             <div class="note" style="margin-top:10px">
-              同一个钉钉账号授权的多个组织都会列在这里，各自独立监测。关掉某个组织后，它的会话不再读取消息。
+              钉钉的每个二维码只授权<b>一个</b>组织。账号加入了多个组织时，点「添加组织」再扫一次，在钉钉授权页面上切换到另一个组织即可，每授权一个这里就多一条。点组织右侧按钮可以随时开启或关闭它的监测。
             </div>
           </div>
         </div>
@@ -1251,12 +1252,8 @@ function renderTargets(){
       box.innerHTML = '<div class="empty">还没有会话，点「刷新列表」读取</div>';
       return;
     }
-    // 打印 / 下载两个页面按组织分组，一眼看出会话属于哪个组织
-    if (key === 'print' || key === 'download') {
-      renderOrgTree(box, key, rows);
-    } else {
-      rows.forEach(function(t){ box.appendChild(buildTargetRow(t, key)); });
-    }
+    // 四个页面都按组织分组，一眼看出会话属于哪个组织
+    renderOrgTree(box, key, rows);
   });
   document.getElementById('popupCount').textContent = S.targets.filter(function(t){ return t.popup; }).length + ' 项';
   document.getElementById('printCount').textContent = S.targets.filter(function(t){ return t.print; }).length + ' 项';
@@ -1897,10 +1894,14 @@ document.getElementById('btnInWindow').addEventListener('click', function(){
 });
 document.getElementById('btnRefreshAuth').addEventListener('click', function(){ post('authQuery'); });
 document.getElementById('btnAddOrg').addEventListener('click', function(){
-  // A second scan authorizes another organization for the same account; dws keeps them as separate profiles.
+  // One scan authorizes one organization; switching org happens inside DingTalk's own page.
   showLoginState({status:'starting'});
   post('authLoginInWindow');
-  toast('请在弹出的窗口里扫码，授权另一个组织');
+  toast('请在弹出的窗口里扫码；若账号属于多个组织，先切换到要授权的那个组织');
+});
+document.getElementById('btnRefreshOrgs').addEventListener('click', function(){
+  post('refreshOrgs');
+  toast('正在重新读取已授权组织…');
 });
 document.getElementById('btnClearLocal').addEventListener('click', function(){
   confirmBox('清空本地数据', '将删除本机保存的监测对象列表、会话读取进度和缓存的账户名，等于把残留信息彻底清掉。确定继续吗？', '清空', function(){
@@ -1916,7 +1917,7 @@ document.getElementById('btnLogout').addEventListener('click', function(){
   });
 });
 document.getElementById('btnRelogin').addEventListener('click', function(){
-  confirmBox('更换授权', '将退出当前钉钉账号并生成新的二维码，然后用另一个账号扫码登录。继续吗？', '更换授权', function(){
+  confirmBox('更换授权', '将退出当前组织的钉钉账号，然后用另一个账号扫码登录；其他已授权组织不受影响。继续吗？', '更换授权', function(){
     qrRequested = true;
     showLoginState({status:'starting'});
     post('authRelogin');

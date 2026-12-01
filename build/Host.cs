@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.3.0";
+    const string Version = "1.3.1";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -565,26 +565,43 @@ static class Program
         return "";
     }
 
+    static List<Dictionary<string, object>> printersCache;
+    static DateTime printersCacheAt = DateTime.MinValue;
+
     static List<Dictionary<string, object>> ReadPrinters()
     {
+        // Printer names contain Chinese; without an explicit encoding the child process output is
+        // decoded as ANSI and the JSON comes back unusable, which left the picker empty.
+        if (printersCache != null && (DateTime.Now - printersCacheAt).TotalSeconds < 30) return printersCache;
         List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+        string tmp = Path.Combine(Path.GetTempPath(), "dtm-printers-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
+            // Pipe decoding of Chinese text is unreliable across console code pages, so the child
+            // process writes UTF-8 to a temp file and we read it back explicitly.
             ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -Command \"Get-Printer | Select-Object Name,Default | ConvertTo-Json -Depth 3\"");
+                "-NoProfile -Command \"Get-CimInstance Win32_Printer | Select-Object Name,Default | ConvertTo-Json -Depth 3 | Out-File -LiteralPath '" + tmp + "' -Encoding UTF8\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             Process p = Process.Start(psi);
-            string outp = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(8000);
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit(15000);
+            string outp = File.Exists(tmp) ? File.ReadAllText(tmp, new UTF8Encoding(false)) : "";
             if (!string.IsNullOrWhiteSpace(outp))
             {
+                int st = outp.IndexOf('[');
+                if (st < 0) st = outp.IndexOf('{');
+                int ed = outp.LastIndexOf(']');
+                if (ed < 0) ed = outp.LastIndexOf('}');
+                if (st >= 0 && ed > st) outp = outp.Substring(st, ed - st + 1);
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 object parsed = ser.DeserializeObject(outp);
-                System.Collections.ArrayList arr = parsed as System.Collections.ArrayList;
-                if (arr != null)
+                // JavaScriptSerializer returns object[], not ArrayList - that mismatch was why the
+                // printer picker stayed empty even though the JSON itself was fine.
+                System.Collections.IEnumerable arr = parsed as System.Collections.IEnumerable;
+                if (arr != null && !(parsed is string) && !(parsed is Dictionary<string, object>))
                 {
                     foreach (object o in arr)
                     {
@@ -592,8 +609,8 @@ static class Program
                         if (d == null) continue;
                         Dictionary<string, object> item = new Dictionary<string, object>();
                         item["name"] = d.ContainsKey("Name") ? d["Name"] : "";
-                        item["default"] = d.ContainsKey("Default") ? d["Default"] : false;
-                        list.Add(item);
+                        item["default"] = d.ContainsKey("Default") && d["Default"] != null && Convert.ToBoolean(d["Default"]);
+                        if (!string.IsNullOrEmpty(Convert.ToString(item["name"]))) list.Add(item);
                     }
                 }
                 else
@@ -603,28 +620,35 @@ static class Program
                     {
                         Dictionary<string, object> item = new Dictionary<string, object>();
                         item["name"] = d.ContainsKey("Name") ? d["Name"] : "";
-                        item["default"] = d.ContainsKey("Default") ? d["Default"] : false;
-                        list.Add(item);
+                        item["default"] = d.ContainsKey("Default") && d["Default"] != null && Convert.ToBoolean(d["Default"]);
+                        if (!string.IsNullOrEmpty(Convert.ToString(item["name"]))) list.Add(item);
                     }
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { Log("read printers failed: " + ex.Message); }
+        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        printersCache = list;
+        printersCacheAt = DateTime.Now;
+        Log("printers=" + list.Count + " default=" + SystemDefaultPrinter());
         return list;
     }
 
     static string SystemDefaultPrinter()
     {
+        string tmp = Path.Combine(Path.GetTempPath(), "dtm-defprn-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -Command \"(Get-CimInstance Win32_Printer | Where-Object { $_.Default -eq $true } | Select-Object -First 1).Name\"");
+                "-NoProfile -Command \"(Get-CimInstance Win32_Printer | Where-Object { $_.Default -eq $true } | Select-Object -First 1).Name | Out-File -LiteralPath '" + tmp + "' -Encoding UTF8\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
             Process p = Process.Start(psi);
-            string o = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit(8000);
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit(10000);
+            string o = File.Exists(tmp) ? File.ReadAllText(tmp, new UTF8Encoding(false)).Trim() : "";
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             return o;
         }
         catch { return ""; }
@@ -868,6 +892,16 @@ static class Program
                 case "authQuery":
                     ThreadPool.QueueUserWorkItem(delegate { PushAuthState(true); });
                     break;
+                case "refreshOrgs":
+                    printersCacheAt = DateTime.MinValue;
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        Dictionary<string, object> a = ReadAuthState();
+                        JavaScriptSerializer ser2 = new JavaScriptSerializer();
+                        lastAuthJson = ser2.Serialize(a);
+                        PushState();
+                    });
+                    break;
                 case "authLogin":
                     StartDeviceLogin(false);
                     break;
@@ -880,7 +914,10 @@ static class Program
                 case "authRelogin":
                     ThreadPool.QueueUserWorkItem(delegate
                     {
-                        DoLogout();
+                        // Only the current organization's account is replaced; other authorized
+                        // organizations must survive, otherwise adding orgs would keep wiping them.
+                        string prof = CurrentProfile();
+                        DoLogout(prof, false);
                         Thread.Sleep(400);
                         StartDeviceLogin(false, true);
                     });
@@ -1412,6 +1449,9 @@ static class Program
             loginBuffer = "";
             loginLineCount = 0;
             PushLoginState("starting", null, null, 0, null);
+            // Snapshot of the organizations authorized before this scan, so the toast can say
+            // exactly which one was added (or warn that DingTalk stayed on the same org).
+            System.Collections.Generic.List<string> orgsBefore = OrgNames();
 
             ProcessStartInfo psi = new ProcessStartInfo(ResolveDws(), "auth login --device --no-browser");
             psi.UseShellExecute = false;
@@ -1444,8 +1484,20 @@ static class Program
                     Log("device login exited with " + code);
                     if (code == 0)
                     {
+                        System.Collections.Generic.List<string> orgsAfter = OrgNames();
+                        System.Collections.Generic.List<string> added = new System.Collections.Generic.List<string>();
+                        foreach (string n in orgsAfter) if (!orgsBefore.Contains(n)) added.Add(n);
                         PushLoginState("success", null, null, 0, null);
-                        Notify("钉钉授权成功，监测已恢复");
+                        if (added.Count > 0)
+                        {
+                            Notify("钉钉授权成功，新增组织：" + string.Join("、", added.ToArray()));
+                            Toast("授权成功，新增组织「" + added[0] + "」", false);
+                        }
+                        else
+                        {
+                            Notify("钉钉授权成功，监测已恢复");
+                            Toast("本次仍授权到已存在的组织。要添加其他组织，请在钉钉授权页面上先切换到目标组织再扫码", false);
+                        }
                         if (mainForm != null && mainForm.IsHandleCreated)
                             mainForm.BeginInvoke((MethodInvoker)delegate { CloseAuthWindow(); });
                         Thread.Sleep(500);
@@ -1560,17 +1612,60 @@ static class Program
         Push(payload);
     }
 
+    static System.Collections.Generic.List<string> OrgNames()
+    {
+        System.Collections.Generic.List<string> names = new System.Collections.Generic.List<string>();
+        try
+        {
+            foreach (object o in ReadOrgs())
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                string n = d.ContainsKey("corpName") ? Convert.ToString(d["corpName"]) : "";
+                if (string.IsNullOrEmpty(n)) n = d.ContainsKey("profile") ? Convert.ToString(d["profile"]) : "";
+                if (!string.IsNullOrEmpty(n) && !names.Contains(n)) names.Add(n);
+            }
+        }
+        catch { }
+        return names;
+    }
+
+    // Profile of the organization the token currently belongs to; "" when nothing is signed in.
+    static string CurrentProfile()
+    {
+        try
+        {
+            foreach (object o in ReadOrgs())
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null || !d.ContainsKey("isCurrent") || d["isCurrent"] == null) continue;
+                if (Convert.ToBoolean(d["isCurrent"])) return Convert.ToString(d["profile"]);
+            }
+        }
+        catch { }
+        return "";
+    }
+
     static void DoLogout()
+    {
+        DoLogout(null, true);
+    }
+
+    // profile != null: only that one account is removed, every other authorized org stays.
+    static void DoLogout(string profile, bool clearLocal)
     {
         try
         {
             int code;
-            string outp = RunDws("auth logout -y", 60000, out code);
+            string args = string.IsNullOrEmpty(profile)
+                ? "auth logout -y"
+                : "auth logout -y --profile \"" + profile + "\"";
+            string outp = RunDws(args, 60000, out code);
             Log("logout exit=" + code + " " + (outp ?? "").Trim().Replace("\n", " "));
             StopChild();
-            ClearSessionData();
+            if (clearLocal) ClearSessionData();
             PushAuthState(true);
-            Toast("已退出授权，监测对象与登录信息已清空", false);
+            Toast(clearLocal ? "已退出授权，监测对象与登录信息已清空" : "已退出当前组织的账号，其他组织保持授权", false);
         }
         catch (Exception ex)
         {

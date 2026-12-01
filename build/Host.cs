@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.1.0";
+    const string Version = "1.2.0";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;

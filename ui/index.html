@@ -164,6 +164,23 @@
   .row-count{font-size:10px;color:var(--faint);flex:0 0 auto}
   .empty{padding:26px 8px;font-size:11px;color:var(--faint);text-align:center}
 
+  /* 按组织分组的会话树 */
+  .org-tree{margin-bottom:2px}
+  .org-tree-head{
+    display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;
+    cursor:pointer;user-select:none;background:var(--hover);
+  }
+  .org-tree-head:hover{filter:brightness(.97)}
+  .org-tree-caret{
+    width:10px;flex:0 0 10px;transition:transform .15s;color:var(--faint);
+    font-size:9px;line-height:1;
+  }
+  .org-tree.collapsed .org-tree-caret{transform:rotate(-90deg)}
+  .org-tree-name{font-size:11.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .org-tree-count{font-size:10px;color:var(--faint);flex:0 0 auto}
+  .org-tree-body{padding:2px 0 4px 10px;border-left:1px solid var(--border);margin-left:8px}
+  .org-tree.collapsed .org-tree-body{display:none}
+
   .cb{
     width:15px;height:15px;border-radius:4px;flex:0 0 15px;border:1.4px solid var(--border);
     background:var(--card);display:flex;align-items:center;justify-content:center;
@@ -1215,22 +1232,93 @@ function renderTargets(){
       box.innerHTML = '<div class="empty">还没有会话，点「刷新列表」读取</div>';
       return;
     }
-    rows.forEach(function(t){
-      var row = document.createElement('div');
-      row.className = 'row' + (t[key] ? ' on' : '');
-      row.innerHTML = '<div class="cb">' + CHECK + '</div>'
-        + '<span class="row-name" title="' + (t.name || '').replace(/"/g,'&quot;') + '">' + (t.name || '未命名') + '</span>'
-        + '<span class="row-tag">' + (t.kind === 'user' ? '单聊' : '群') + '</span>'
-        + ((S.orgs && S.orgs.length > 1 && t.corp) ? '<span class="row-tag">' + orgEsc(t.corp) + '</span>' : '')
-        + (t.memberCount ? '<span class="row-count">' + t.memberCount + '人</span>' : '');
-      row.addEventListener('click', function(){ toggleTarget(t.id, key); });
-      box.appendChild(row);
-    });
+    // 打印 / 下载两个页面按组织分组，一眼看出会话属于哪个组织
+    if (key === 'print' || key === 'download') {
+      renderOrgTree(box, key, rows);
+    } else {
+      rows.forEach(function(t){ box.appendChild(buildTargetRow(t, key)); });
+    }
   });
   document.getElementById('popupCount').textContent = S.targets.filter(function(t){ return t.popup; }).length + ' 项';
   document.getElementById('printCount').textContent = S.targets.filter(function(t){ return t.print; }).length + ' 项';
   document.getElementById('downloadCount').textContent = S.targets.filter(function(t){ return t.download; }).length + ' 项';
   document.getElementById('navBadge').textContent = S.targets.filter(function(t){ return t.monitor; }).length;
+}
+
+function buildTargetRow(t, key){
+  var row = document.createElement('div');
+  row.className = 'row' + (t[key] ? ' on' : '');
+  row.innerHTML = '<div class="cb">' + CHECK + '</div>'
+    + '<span class="row-name" title="' + (t.name || '').replace(/"/g,'&quot;') + '">' + (t.name || '未命名') + '</span>'
+    + '<span class="row-tag">' + (t.kind === 'user' ? '单聊' : '群') + '</span>'
+    + ((S.orgs && S.orgs.length > 1 && t.corp) ? '<span class="row-tag">' + orgEsc(t.corp) + '</span>' : '')
+    + (t.memberCount ? '<span class="row-count">' + t.memberCount + '人</span>' : '');
+  row.addEventListener('click', function(){ toggleTarget(t.id, key); });
+  return row;
+}
+
+function orgKeyOf(t){
+  if (t.corp) return t.corp;
+  var o = (S.orgs || []).filter(function(x){ return x.profile === t.profile; })[0];
+  return o ? (o.corpName || '未命名组织') : '未分组';
+}
+
+function renderOrgTree(box, key, rows){
+  if (!S.collapsed) S.collapsed = {};
+  var order = [], buckets = {};
+  (S.orgs || []).forEach(function(o){
+    var name = o.corpName || '未命名组织';
+    if (!buckets[name]) { buckets[name] = []; order.push(name); }
+  });
+  rows.forEach(function(t){
+    var k = orgKeyOf(t);
+    if (!buckets[k]) { buckets[k] = []; order.push(k); }
+    buckets[k].push(t);
+  });
+  order.forEach(function(name){
+    var items = buckets[name] || [];
+    if (!items.length) return;
+    var onCount = items.filter(function(t){ return t[key]; }).length;
+    var collapseKey = key + '::' + name;
+    var collapsed = !!S.collapsed[collapseKey];
+
+    var wrap = document.createElement('div');
+    wrap.className = 'org-tree' + (collapsed ? ' collapsed' : '');
+
+    var head = document.createElement('div');
+    head.className = 'org-tree-head';
+    head.innerHTML = '<span class="org-tree-caret">▼</span>'
+      + '<span class="org-tree-name">' + orgEsc(name) + '</span>'
+      + '<span class="org-tree-count">' + onCount + '/' + items.length + '</span>'
+      + '<button class="btn sm" data-org-all="1"><span>全选</span></button>';
+    head.addEventListener('click', function(ev){
+      if (ev.target.closest('button')) return;
+      S.collapsed[collapseKey] = !S.collapsed[collapseKey];
+      wrap.classList.toggle('collapsed', S.collapsed[collapseKey]);
+      head.querySelector('.org-tree-caret').textContent = S.collapsed[collapseKey] ? '▶' : '▼';
+    });
+    var all = head.querySelector('button[data-org-all]');
+    all.addEventListener('click', function(ev){
+      ev.stopPropagation();
+      var turnOn = onCount < items.length;
+      items.forEach(function(t){
+        t[key] = turnOn;
+        if (turnOn && key !== 'monitor') t.monitor = true;
+        if (!turnOn && key === 'monitor') { t.popup = false; t.print = false; t.download = false; }
+        t.userSet = true;
+      });
+      renderTargets();
+      saveAll(true);
+    });
+
+    var body = document.createElement('div');
+    body.className = 'org-tree-body';
+    items.forEach(function(t){ body.appendChild(buildTargetRow(t, key)); });
+
+    wrap.appendChild(head);
+    wrap.appendChild(body);
+    box.appendChild(wrap);
+  });
 }
 
 function toggleTarget(id, key){

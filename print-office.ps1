@@ -1,4 +1,4 @@
-# Print doc/docx/xls/xlsx/ppt/pptx (and wps/et/dps) through WPS COM.
+﻿# Print doc/docx/xls/xlsx/ppt/pptx (and wps/et/dps) through WPS COM.
 # If -Printer is given and differs from the system default, the default printer is switched temporarily.
 param(
     [Parameter(Mandatory=$true)][string]$Path,

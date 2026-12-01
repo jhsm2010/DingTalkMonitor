@@ -1,4 +1,4 @@
-# Print a picture (jpg/png/bmp/gif/tif/webp) to a chosen printer, scaled to fit the page.
+﻿# Print a picture (jpg/png/bmp/gif/tif/webp) to a chosen printer, scaled to fit the page.
 param(
     [Parameter(Mandatory=$true)][string]$Path,
     [Parameter(Mandatory=$true)][string]$Printer,

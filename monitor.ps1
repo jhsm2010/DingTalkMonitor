@@ -97,14 +97,50 @@ function Write-Log($msg) {
     try { Add-Content -LiteralPath $Log -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg) -Encoding UTF8 } catch { }
 }
 
-function Get-PrintHistory {
-    if (Test-Path -LiteralPath $HistFile) {
-        try { return @(([IO.File]::ReadAllText($HistFile) | ConvertFrom-Json)) } catch { }
+# Message history is a map: id -> @{ print = $true/false; download = $true/false }.
+# Older versions stored a plain array, which only ever meant "printed"; those records are
+# treated as not yet downloaded so ticking 下载 after the fact still fetches the file.
+function Get-History {
+    $hist = @{}
+    if (-not (Test-Path -LiteralPath $HistFile)) { return $hist }
+    try { $raw = ([IO.File]::ReadAllText($HistFile) | ConvertFrom-Json) } catch { return $hist }
+    if ($null -eq $raw) { return $hist }
+    if ($raw -is [System.Array]) {
+        foreach ($id in $raw) { if ($id) { $hist[[string]$id] = @{ print = $true; download = $false } } }
+        return $hist
     }
-    return @()
+    foreach ($p in $raw.PSObject.Properties) {
+        $v = $p.Value
+        $pr = $false; $dl = $false
+        if ($v -is [bool]) { $pr = $v; $dl = $false }
+        elseif ($v) {
+            if ($null -ne $v.print) { $pr = [bool]$v.print }
+            if ($null -ne $v.download) { $dl = [bool]$v.download }
+        }
+        $hist[$p.Name] = @{ print = $pr; download = $dl }
+    }
+    return $hist
 }
-function Save-PrintHistory($ids) {
-    [IO.File]::WriteAllText($HistFile, (ConvertTo-Json -InputObject @($ids) -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+
+function Save-History($hist) {
+    $obj = @{}
+    foreach ($k in $hist.Keys) { $obj[$k] = $hist[$k] }
+    [IO.File]::WriteAllText($HistFile, (ConvertTo-Json -InputObject $obj -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Test-Done($hist, $id, $what) {
+    if (-not $hist.ContainsKey($id)) { return $false }
+    $e = $hist[$id]
+    if ($what -eq 'print') { return [bool]$e.print }
+    return [bool]$e.download
+}
+
+function Mark-Done($hist, $id, $asPrint) {
+    $e = @{ print = $false; download = $false }
+    if ($hist.ContainsKey($id)) { $e.print = [bool]$hist[$id].print; $e.download = [bool]$hist[$id].download }
+    $e.download = $true
+    if ($asPrint) { $e.print = $true }
+    $hist[$id] = $e
 }
 
 function Print-Document($filePath) {
@@ -121,7 +157,53 @@ function Print-Document($filePath) {
     return ($out -join ' ')
 }
 
-$printed = Get-PrintHistory
+$dwsExe = 'dws'
+$bundledDws = Join-Path (Split-Path $PSScriptRoot) 'bin\dws.exe'
+if (Test-Path -LiteralPath $bundledDws) { $dwsExe = $bundledDws }
+
+# The CLI can occasionally hang on a single call; every invocation is bounded so one stuck
+# conversation never freezes the whole poll loop.
+function Invoke-Dws {
+    param([string[]]$dwsArgs, [int]$timeoutMs = 60000)
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $dwsExe
+        $quoted = @()
+        foreach ($a in $dwsArgs) {
+            if ($null -eq $a) { continue }
+            $s = [string]$a
+            if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+            $quoted += $s
+        }
+        $psi.Arguments = ($quoted -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.WorkingDirectory = $PSScriptRoot
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($timeoutMs)) {
+            try { $p.Kill() } catch { }
+            Write-Log ("dws timeout after " + [int]($timeoutMs/1000) + "s: " + (($dwsArgs -join ' ') -replace '\s+', ' '))
+            return $null
+        }
+        $out = $outTask.Result
+        $err = $errTask.Result
+        if ([string]::IsNullOrWhiteSpace($out)) { return $err }
+        return $out
+    } catch {
+        Write-Log ("dws failed: " + $_.Exception.Message)
+        return $null
+    }
+}
+
+$history = Get-History
+# Turning 下载 / 打印 on for a conversation should fetch what already arrived, not only what
+# comes next, so a flag change schedules one catch-up pass over the last few days.
+$prevFlags = @{}
+$catchUp = @{}
 
 while ($true) {
     $settings = Read-Settings
@@ -157,18 +239,39 @@ while ($true) {
         $label = $t.name
         if ($t.corp) { $label = '[' + $t.corp + '] ' + $label }
         if ($t.kind -eq 'user') { $label = $label + '(单聊)' } else { $label = $label + '(群)' }
+        # A change of the 下载 / 打印 switches means the user expects existing files too.
+        $flagNow = ("{0}|{1}" -f [bool]$t.download, [bool]$t.print)
+        if ($prevFlags.ContainsKey($t.id) -and $prevFlags[$t.id] -ne $flagNow) {
+            $catchUp[$t.id] = (Get-Date).AddDays(-1)
+            Write-Log ("CATCHUP scheduled for " + $t.name + " -> " + $flagNow)
+        }
+        $prevFlags[$t.id] = $flagNow
         try {
             $statePath = Get-StatePath $t.id
             $state = Get-State $statePath $t.id
-            $from = ([datetime]::ParseExact($state.lastTime, 'yyyy-MM-dd HH:mm:ss', $null).AddMinutes(-2)).ToString('yyyy-MM-dd HH:mm:ss')
+            $fromDt = [datetime]::ParseExact($state.lastTime, 'yyyy-MM-dd HH:mm:ss', $null).AddMinutes(-2)
+            $isCatchUp = $catchUp.ContainsKey($t.id)
+            if ($isCatchUp -and $catchUp[$t.id] -lt $fromDt) { $fromDt = $catchUp[$t.id] }
+            $from = $fromDt.ToString('yyyy-MM-dd HH:mm:ss')
             # Group and direct conversations both read fine by openConversationId;
             # --profile pins the read to the organization that conversation belongs to.
-            $profArgs = @()
-            if ($t.profile) { $profArgs = @('--profile', $t.profile) }
-            $raw = & dws @profArgs chat message list --group $t.id --time $from --direction newer --limit 50 -f json
-            if (-not $raw) { Write-Log ("ERROR: empty response for " + $t.name); continue }
+            $msgArgs = @()
+            if ($t.profile) { $msgArgs += @('--profile', $t.profile) }
+            $msgArgs += @('chat', 'message', 'list', '--group', $t.id, '--time', $from, '--direction', 'newer', '--limit', '100', '-f', 'json')
+            $outText = Invoke-Dws $msgArgs 60000
+            if (-not $outText) {
+                Start-Sleep -Milliseconds 900
+                $outText = Invoke-Dws $msgArgs 60000
+            }
+            if (-not $outText) { Write-Log ("ERROR: empty response for " + $t.name); continue }
 
-            $data = ($raw -join "`n") | ConvertFrom-Json
+            $joined = [string]$outText
+            $si = $joined.IndexOf('{'); $ei = $joined.LastIndexOf('}')
+            if ($si -lt 0 -or $ei -le $si) {
+                Write-Log ("ERROR: no json for " + $t.name + " :: " + $joined.Substring(0, [Math]::Min(160, $joined.Length)).Replace("`n", " "))
+                continue
+            }
+            $data = $joined.Substring($si, $ei - $si + 1) | ConvertFrom-Json
             $msgs = @()
             if ($data.result -and $data.result.messages) { $msgs = @($data.result.messages) }
             elseif ($data.messages) { $msgs = @($data.messages) }
@@ -179,35 +282,61 @@ while ($true) {
             foreach ($m in $msgs) {
                 if (-not $m) { continue }
                 $mid = $m.messageId; if (-not $mid) { $mid = $m.openMessageId }
+                if (-not $mid) { continue }
                 $sid = $m.senderId;  if (-not $sid) { $sid = $m.senderOpenDingTalkId }
+                $txt = $m.text; if (-not $txt) { $txt = $m.content }
                 if (-not ($seen -contains $mid)) {
-                    $txt = $m.text; if (-not $txt) { $txt = $m.content }
                     $who = $m.sender; if ($sid -eq $MyId -or -not $who) { $who = '我' }
                     $tm = $m.createTime
                     $short = $tm; if ($tm -and $tm.Length -ge 16) { $short = $tm.Substring(11,5) }
                     $line = ("[{0}] {1} {2}: {3}" -f $label, $who, $short, $txt)
                     if ($t.popup) { $popupLines += $line }
                     $newIds += $mid
+                } elseif (-not $isCatchUp) {
+                    # Already handled and nothing was re-ticked: nothing to do for this message.
+                    if ($m.createTime -gt $latest) { $latest = $m.createTime }
+                    continue
+                }
 
-                    if (($t.print -or $t.download) -and $capFiles -and $m.resources) {
-                        foreach ($r in @($m.resources)) {
-                            if (-not $r) { continue }
-                            if ($r.resourceType -ne 'file' -and $r.resourceIdType -ne 'fileId') { continue }
+                if (($t.print -or $t.download) -and $capFiles -and $m.resources) {
+                    foreach ($r in @($m.resources)) {
+                        if (-not $r) { continue }
+                        $isFile = ($r.resourceType -eq 'file') -or ($r.resourceIdType -eq 'fileId')
+                        $isMedia = ($r.resourceType -eq 'image') -or ($r.resourceIdType -eq 'mediaId') -or ($r.resourceType -eq 'video')
+                        if ($isFile) {
                             $fn = $null
                             if ($txt -match '\[文件\]\s+([^\r\n]+?)\s+fileId:') { $fn = $Matches[1].Trim() }
                             if (-not $fn) { continue }
                             $ext = [IO.Path]::GetExtension($fn).ToLower()
                             $wantPrint = ($t.print -and ($printExt -contains $ext))
                             $wantDownload = ($t.download -and ($downloadExt -contains $ext))
-                            if (-not ($wantPrint -or $wantDownload)) { continue }
-                            if (@($printed) -contains $mid) { continue }
-                            $jobs += [pscustomobject]@{ messageId=$mid; fileId=$r.resourceId; fileName=$fn; groupName=$t.name; profile=$t.profile; corp=$t.corp; doPrint=[bool]$wantPrint }
+                            if (-not $wantPrint -and -not $wantDownload) { continue }
+                            if ($wantDownload -and (Test-Done $history $mid 'download')) { continue }
+                            if (-not $wantDownload -and (Test-Done $history $mid 'print')) { continue }
+                            $jobs += [pscustomobject]@{ kind='file'; messageId=$mid; fileId=$r.resourceId; fileName=$fn; groupName=$t.name; profile=$t.profile; corp=$t.corp; doPrint=[bool]$wantPrint; doDownload=[bool]$wantDownload; conversation=$t.id }
+                        } elseif ($isMedia) {
+                            $ext = '.jpg'
+                            if ($r.url -match '(\.[A-Za-z0-9]{2,4})(\?|$)') { $ext = $Matches[1].ToLower() }
+                            if (-not ($ImageExt -contains $ext)) { $ext = '.jpg' }
+                            $wantPrint = ($t.print -and ($printExt -contains $ext))
+                            $wantDownload = ($t.download -and ($downloadExt -contains $ext))
+                            if (-not $wantPrint -and -not $wantDownload) { continue }
+                            if ($wantDownload -and (Test-Done $history $mid 'download')) { continue }
+                            if (-not $wantDownload -and (Test-Done $history $mid 'print')) { continue }
+                            $stamp = ([string]$m.createTime) -replace '[^0-9]', ''
+                            if ($stamp.Length -ge 14) { $stamp = $stamp.Substring(8, 6) } else { $stamp = 'now' }
+                            $shortId = $mid -replace '[^0-9A-Za-z]', ''
+                            if ($shortId.Length -gt 6) { $shortId = $shortId.Substring(0, 6) }
+                            $jobs += [pscustomobject]@{ kind='media'; messageId=$mid; fileId=$r.resourceId; fileName=('图片_' + $stamp + '_' + $shortId + $ext); groupName=$t.name; profile=$t.profile; corp=$t.corp; doPrint=[bool]$wantPrint; doDownload=[bool]$wantDownload; conversation=$t.id }
                         }
                     }
                 }
                 if ($m.createTime -gt $latest) { $latest = $m.createTime }
             }
-            Save-State $statePath $latest @($seen + $newIds)
+            $trimmed = @($seen + $newIds)
+            if ($trimmed.Count -gt 500) { $trimmed = $trimmed[($trimmed.Count - 500)..($trimmed.Count - 1)] }
+            Save-State $statePath $latest $trimmed
+            if ($isCatchUp) { $null = $catchUp.Remove($t.id) }
         } catch {
             Write-Log ("EXCEPTION [" + $t.name + "]: " + $_.Exception.Message)
         }
@@ -216,7 +345,6 @@ while ($true) {
     foreach ($job in $jobs) {
         $dest = $null
         try {
-            $safe = ($job.messageId -replace '[^0-9A-Za-z]', '_')
             $day = (Get-Date).ToString('yyyy-MM-dd')
             $dir = Get-ArchiveDir $dlDir $settings $job.groupName $day $job.corp
             $name = ($job.fileName -replace '[\\/:*?"<>|]', '_')
@@ -229,22 +357,29 @@ while ($true) {
                 $n++
             }
             $dlArgs = @()
-            if ($job.profile) { $dlArgs = @('--profile', $job.profile) }
-            $null = & dws @dlArgs drive download --node $job.fileId --output $dest -f json
+            if ($job.profile) { $dlArgs += @('--profile', $job.profile) }
+            if ($job.kind -eq 'media') {
+                $dlArgs += @('chat', 'message', 'download-media', '--type', 'mediaId', '--resource-id', $job.fileId, '--message-id', $job.messageId, '--open-conversation-id', $job.conversation, '--output', $dest, '-f', 'json')
+            } else {
+                $dlArgs += @('drive', 'download', '--node', $job.fileId, '--output', $dest, '-f', 'json')
+            }
+            $null = Invoke-Dws $dlArgs 600000
             if (-not (Test-Path -LiteralPath $dest)) { throw "download failed" }
             Write-Log ("DOWNLOAD " + $job.fileName + " :: " + $dest)
-            $printed = @($printed + $job.messageId)
-            Save-PrintHistory $printed
+            Mark-Done $history $job.messageId $false
+            Save-History $history
         } catch {
             Write-Log ("DOWNLOAD-ERROR " + $job.fileName + " :: " + $_.Exception.Message)
             if ($job.doPrint) { $popupLines += ("-- 下载失败 " + $job.fileName) }
             continue
         }
-        if ($job.doPrint) {
+        if ($job.doPrint -and (Test-Path -LiteralPath $dest)) {
             try {
                 $res = Print-Document $dest
                 $popupLines += ("-- 打印 " + $job.fileName + " -> " + $res)
                 Write-Log ("PRINT " + $job.fileName + " :: " + $res)
+                Mark-Done $history $job.messageId $true
+                Save-History $history
             } catch {
                 $popupLines += ("-- 打印失败 " + $job.fileName + ": " + $_.Exception.Message)
                 Write-Log ("PRINT-ERROR " + $job.fileName + " :: " + $_.Exception.Message)

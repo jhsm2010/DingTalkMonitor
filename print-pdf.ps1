@@ -1,4 +1,4 @@
-# Render a PDF with Windows.Data.Pdf and print it to a chosen printer.
+﻿# Render a PDF with Windows.Data.Pdf and print it to a chosen printer.
 param(
     [Parameter(Mandatory=$true)][string]$Path,
     [Parameter(Mandatory=$true)][string]$Printer,

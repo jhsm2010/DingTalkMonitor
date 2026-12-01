@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.4.1";
+    const string Version = "1.4.2";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -1518,9 +1518,12 @@ static class Program
             // The poller is paused while authorizing so dws never holds two writers at once.
             StopChild();
 
-            // Loopback flow: dws listens on 127.0.0.1 and we show the OAuth page in our own window.
-            // Unlike the device-code page, this one lets the user pick which organization to authorize.
-            string loginArgs = "auth login --no-browser";
+            // Two flows, deliberately:
+            //   window  -> OAuth loopback page inside our own window, which is the only page that
+            //              lets the user pick *which* organization to authorize;
+            //   default -> device code, which yields a scannable QR right on the auth page, so a
+            //              signed-out user just scans with the phone and is done.
+            string loginArgs = openWindow ? "auth login --no-browser" : "auth login --device";
 
             // A .bat wrapper is the reliable way to send stdout+stderr to a file; building the
             // redirect straight into cmd.exe's /c argument breaks on the nested double quotes.

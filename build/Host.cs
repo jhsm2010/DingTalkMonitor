@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.4.0";
+    const string Version = "1.4.1";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -918,15 +918,23 @@ static class Program
                     }
                     break;
                 case "authLogin":
-                    StartDeviceLogin(false);
+                    // A stale "not signed in" snapshot used to start a whole login round at every
+                    // launch; with a valid token that is pointless, so check first.
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        bool valid = false;
+                        try
+                        {
+                            Dictionary<string, object> a = ReadAuthState();
+                            valid = a.ContainsKey("authenticated") && Convert.ToBoolean(a["authenticated"])
+                                    && a.ContainsKey("refreshExpired") && !Convert.ToBoolean(a["refreshExpired"]);
+                        }
+                        catch { }
+                        if (valid) { Log("authLogin skipped: token still valid"); PushAuthState(true); return; }
+                        StartDeviceLogin(false);
+                    });
                     break;
                 case "authLoginInWindow":
-                    {
-                        // Optional enterprise app (AppKey/AppSecret) taken from the dialog; blank means
-                        // the built-in CLI app, which can only ever reach the personal org.
-                        pendingAuthClientId = msg.ContainsKey("clientId") ? Convert.ToString(msg["clientId"]).Trim() : "";
-                        pendingAuthClientSecret = msg.ContainsKey("clientSecret") ? Convert.ToString(msg["clientSecret"]).Trim() : "";
-                    }
                     StartDeviceLogin(true);
                     break;
                 case "authLogout":
@@ -996,11 +1004,18 @@ static class Program
     static Form authForm;
     static WebView2 authWeb;
 
+    static bool suppressAuthCloseKill;
+    static bool authCanceledByUser;
+
     static void CloseAuthWindow()
     {
         try
         {
-            if (authForm != null && !authForm.IsDisposed) authForm.Close();
+            // The host closes the window itself when a new scan starts or a grant succeeded;
+            // only a user-initiated close should abort the login process.
+            suppressAuthCloseKill = true;
+            try { if (authForm != null && !authForm.IsDisposed) authForm.Close(); }
+            finally { suppressAuthCloseKill = false; }
         }
         catch { }
     }
@@ -1027,7 +1042,18 @@ static class Program
             authWeb.Dock = DockStyle.Fill;
             authWeb.DefaultBackgroundColor = Color.White;
             authForm.Controls.Add(authWeb);
-            authForm.FormClosed += delegate { authForm = null; authWeb = null; };
+            authForm.FormClosed += delegate
+            {
+                authForm = null; authWeb = null;
+                // Closing the scan window means "give up": stop the waiting login process right away
+                // instead of leaving the poller paused for the whole 15-minute auth timeout.
+                if (!suppressAuthCloseKill)
+                {
+                    authCanceledByUser = true;
+                    try { if (loginProc != null && !loginProc.HasExited) loginProc.Kill(); }
+                    catch { }
+                }
+            };
 
             authWeb.CoreWebView2InitializationCompleted += delegate(object s2, CoreWebView2InitializationCompletedEventArgs e2)
             {
@@ -1457,6 +1483,14 @@ static class Program
             PushLoginState("code", pendingLoginCode, VerifyUrl(pendingLoginCode), 900, null, lastQrData);
             return;
         }
+        // A second click on 添加组织 must reuse the scan already in flight: killing it made the
+        // first attempt die with "-1 / 未拿到授权结果" and restarted the poller for nothing.
+        if (!force && openWindow && loginProc != null && !loginProc.HasExited && !string.IsNullOrEmpty(pendingLoginUrl))
+        {
+            OpenAuthWindow(pendingLoginUrl);
+            if (pendingLoginCode != null) PushLoginState("code", pendingLoginCode, VerifyUrl(pendingLoginCode), 900, null, lastQrData);
+            return;
+        }
         openAuthWindowOnCode = openWindow;
         if (!openWindow) CloseAuthWindow();
         try
@@ -1487,13 +1521,6 @@ static class Program
             // Loopback flow: dws listens on 127.0.0.1 and we show the OAuth page in our own window.
             // Unlike the device-code page, this one lets the user pick which organization to authorize.
             string loginArgs = "auth login --no-browser";
-            if (!string.IsNullOrEmpty(pendingAuthClientId) && Regex.IsMatch(pendingAuthClientId, @"^[A-Za-z0-9_\-]+$"))
-            {
-                loginArgs += " --client-id " + pendingAuthClientId;
-                if (!string.IsNullOrEmpty(pendingAuthClientSecret) && Regex.IsMatch(pendingAuthClientSecret, @"^[A-Za-z0-9_\-]+$"))
-                    loginArgs += " --client-secret " + pendingAuthClientSecret;
-                Log("device login with custom app " + pendingAuthClientId);
-            }
 
             // A .bat wrapper is the reliable way to send stdout+stderr to a file; building the
             // redirect straight into cmd.exe's /c argument breaks on the nested double quotes.
@@ -1528,6 +1555,40 @@ static class Program
                         PushLoginState("success", null, null, 0, null);
                         if (added.Count > 0)
                         {
+                            // A freshly authorized org starts switched on. If it were remembered as
+                            // "off" the target sync would skip it and the org count would look stuck.
+                            try
+                            {
+                                Dictionary<string, object> st = ReadSettings();
+                                List<object> orgs = new List<object>();
+                                HashSet<string> seen = new HashSet<string>();
+                                foreach (object o in AsObjects(st.ContainsKey("orgs") ? st["orgs"] : null))
+                                {
+                                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                                    if (d == null || !d.ContainsKey("profile")) continue;
+                                    string cn = d.ContainsKey("corpName") ? Convert.ToString(d["corpName"]) : "";
+                                    if (added.Contains(cn)) d["enabled"] = true;
+                                    seen.Add(Convert.ToString(d["profile"]));
+                                    orgs.Add(d);
+                                }
+                                foreach (object o in ReadOrgs())
+                                {
+                                    Dictionary<string, object> r = o as Dictionary<string, object>;
+                                    if (r == null || !r.ContainsKey("profile")) continue;
+                                    string prof = Convert.ToString(r["profile"]);
+                                    if (seen.Contains(prof)) continue;
+                                    Dictionary<string, object> n = new Dictionary<string, object>();
+                                    n["profile"] = prof;
+                                    n["corpName"] = r.ContainsKey("corpName") ? r["corpName"] : "";
+                                    n["userName"] = r.ContainsKey("userName") ? r["userName"] : "";
+                                    n["enabled"] = true;
+                                    orgs.Add(n);
+                                    seen.Add(prof);
+                                }
+                                st["orgs"] = orgs;
+                                WriteSettings(st);
+                            }
+                            catch (Exception ex) { Log("enable new org failed: " + ex.Message); }
                             Notify("钉钉授权成功，新增组织：" + string.Join("、", added.ToArray()));
                             Toast("授权成功，新增组织「" + added[0] + "」", false);
                         }
@@ -1546,7 +1607,8 @@ static class Program
                     }
                     else
                     {
-                        string reason = FailureReason(loginBuffer);
+                        string reason = authCanceledByUser ? "已取消授权，需要时再点一次「添加组织」" : FailureReason(loginBuffer);
+                        authCanceledByUser = false;
                         Log("device login failed: " + reason.Replace("\n", " | "));
                         PushLoginState("failed", null, null, 0, reason);
                         Toast("授权没完成：" + reason, true);
@@ -1576,9 +1638,6 @@ static class Program
 
     static System.Threading.Timer authTailTimer;
     static int authLinesSeen;
-    // Enterprise app used for the current scan (empty = built-in CLI app).
-    static string pendingAuthClientId = "";
-    static string pendingAuthClientSecret = "";
 
     static void CleanupOldAuthLogs(string dir)
     {
@@ -1668,6 +1727,13 @@ static class Program
             if (t.StartsWith("Step") || t.StartsWith("(polling") || t.Contains("polling ...")) continue;
             if (t.StartsWith("Please open") || t.StartsWith("Or open") || t.StartsWith("link:")
                 || t.StartsWith("authorization code") || t.StartsWith("Authorization code")) continue;
+            // Banner lines ("Login to DingTalk", the prompt, the "waiting" spinner) say nothing
+            // about why it failed, so they must not become the error message.
+            if (t.IndexOf("Login to DingTalk", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (t.StartsWith("Please complete") || t.StartsWith("If the browser")) continue;
+            if (t.IndexOf("Waiting for authorization", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (t.StartsWith("https://")) continue;
+            if (t.IndexOf('\u23f3') >= 0 || t.IndexOf('\uD83D') >= 0) continue;
             last = t;
             if (Regex.IsMatch(t, @"(?i)error|denied|invalid|expired|fail|not enabled|refus|拒绝|失败|未开通|无权限")) return t;
         }

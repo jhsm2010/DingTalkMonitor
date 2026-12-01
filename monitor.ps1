@@ -228,6 +228,7 @@ $history = Get-History
 # comes next, so a flag change schedules one catch-up pass over the last few days.
 $prevFlags = @{}
 $catchUp = @{}
+$catchUpAt = @{}
 
 while ($true) {
     $settings = Read-Settings
@@ -268,8 +269,20 @@ while ($true) {
         # A change of the 下载 / 打印 switches means the user expects existing files too.
         $flagNow = ("{0}|{1}" -f [bool]$t.download, [bool]$t.print)
         if ($prevFlags.ContainsKey($t.id) -and $prevFlags[$t.id] -ne $flagNow) {
-            $catchUp[$t.id] = (Get-Date).AddDays(-1)
-            Write-Log ("CATCHUP scheduled for " + $t.name + " -> " + $flagNow)
+            # Only a switch that just turned on deserves a catch-up. The two writers (UI save and
+            # the target sync) can flip a value back and forth, and treating every flip as
+            # "user wants old files" reprinted the same files over and over.
+            $was = [string]$prevFlags[$t.id]
+            $wasDl = ($was.Split('|')[0] -eq 'True')
+            $wasPr = ($was.Split('|')[1] -eq 'True')
+            $turnedOn = (([bool]$t.download -and -not $wasDl) -or ([bool]$t.print -and -not $wasPr))
+            $lastUp = [datetime]::MinValue
+            if ($catchUpAt.ContainsKey($t.id)) { $lastUp = $catchUpAt[$t.id] }
+            if ($turnedOn -and ((Get-Date) - $lastUp).TotalMinutes -ge 10) {
+                $catchUp[$t.id] = (Get-Date).AddDays(-1)
+                $catchUpAt[$t.id] = Get-Date
+                Write-Log ("CATCHUP scheduled for " + $t.name + " -> " + $flagNow)
+            }
         }
         $prevFlags[$t.id] = $flagNow
         try {

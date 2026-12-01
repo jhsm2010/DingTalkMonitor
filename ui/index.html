@@ -206,13 +206,6 @@
     position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;font-family:var(--font);
   }
   .pill-ok{font-size:10px;color:var(--ok);background:rgba(24,160,88,.1);padding:2px 7px;border-radius:20px;flex:0 0 auto}
-  .inp{
-    background:var(--card-2);border:1px solid var(--border);border-radius:8px;
-    padding:8px 11px;font-size:12px;color:var(--text);font-family:var(--font);
-    outline:none;transition:border-color .15s;
-  }
-  .inp:focus{border-color:var(--accent)}
-  .inp::placeholder{color:var(--faint)}
   .pill-warn{font-size:10px;color:var(--warn);background:rgba(224,138,0,.14);padding:2px 7px;border-radius:20px;flex:0 0 auto}
 
   .formats{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
@@ -882,23 +875,6 @@
             <div class="note" id="cliHint" style="margin-top:6px;display:none">
               提示：如果授权页提示「组织未开通 CLI 访问」，需要企业管理员在钉钉开发者平台 → <b>CLI 访问管理</b> 里打开「允许成员通过 CLI 访问个人数据」，开通后再扫一次即可。
             </div>
-            <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)">
-              <div class="switch-row" style="border-bottom:none;padding:0">
-                <div class="switch-info">
-                  <span class="switch-title">企业应用授权（企业组织必需）</span>
-                  <span class="switch-sub">内置应用只能授权个人组织。要监测企业组织，请在企业钉钉开放平台建一个内部应用，填 AppKey / AppSecret，每个企业填一套</span>
-                </div>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
-                <input class="inp" id="inpAppKey" placeholder="AppKey（dingxxxxxx）" style="flex:1;min-width:200px">
-                <input class="inp" id="inpAppSecret" type="password" placeholder="AppSecret" style="flex:1;min-width:200px">
-                <button class="btn primary" id="btnAppAuth"><span>用这个应用授权</span></button>
-                <button class="btn sm" id="btnAppOpen"><span>开放平台</span></button>
-              </div>
-              <div class="note" style="margin-top:8px">
-                开放平台 → 应用开发 → 企业内部应用 → 创建应用，记下 AppKey/AppSecret，并给应用开通「企业内机器人 / 通讯录 / 钉盘」等权限。
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -1151,7 +1127,8 @@ function switchView(v){
   document.querySelectorAll('.view').forEach(function(s){ s.classList.toggle('active', s.id === 'view-' + v); });
   document.getElementById('pageTitle').textContent = TITLES[v][0];
   document.getElementById('pageDesc').textContent = TITLES[v][1];
-  if (!restoringView) post('viewChanged', {view:v});
+  if (!restoringView) {/* viewChanged is sent by the sidebar handler only, so programmatic
+     jumps (auto-open account, "go to targets" hints) never overwrite the remembered page. */}
   if (v === 'logs') refreshLogs();
   if (v === 'account') {
     post('authQuery');
@@ -1162,7 +1139,11 @@ function switchView(v){
 }
 var restoringView = false;
 document.querySelectorAll('.nav-item').forEach(function(item){
-  item.addEventListener('click', function(){ switchView(item.getAttribute('data-view')); });
+  item.addEventListener('click', function(){
+    var v = item.getAttribute('data-view');
+    switchView(v);
+    post('viewChanged', {view:v});
+  });
 });
 
 /* ================= 钉钉能力页（通讯录 / 群聊 / 班级圈 / 日程 / 云盘） ================= */
@@ -1575,9 +1556,22 @@ var loginTimer = null;
 var qrRequested = false;
 var addingOrg = false;
 
+var authProbes = 0;
+var authKnown = false;   // set once a real auth snapshot arrived; the default S.auth is a stub
+var unauthSince = 0;
 function ensureQr(){
-  // Not signed in? Ask the host for a scan code right away - no button press needed.
-  if (S.auth && S.auth.authenticated) return;
+  // A single "not signed in" snapshot is not trusted: the first status read can time out while
+  // the poller is still starting, and minting a login from it refreshed the token at every launch.
+  if (S.auth && S.auth.authenticated) { authKnown = true; unauthSince = 0; return; }
+  if (!authKnown) {
+    if (authProbes >= 4) return;
+    authProbes++;
+    post('authQuery');
+    setTimeout(ensureQr, 1200);
+    return;
+  }
+  if (!unauthSince) { unauthSince = Date.now(); setTimeout(ensureQr, 8000); return; }
+  if (Date.now() - unauthSince < 8000) return;
   if (qrRequested) return;
   qrRequested = true;
   post('authLogin');
@@ -1819,7 +1813,7 @@ function applyState(s){
       document.getElementById('ovGuard').textContent = '未安装';
     }
   }
-  if (s.auth) { S.auth = s.auth; renderAuth(); if (!s.auth.authenticated && currentView === 'account') ensureQr(); }
+  if (s.auth) { authKnown = true; S.auth = s.auth; renderAuth(); if (!s.auth.authenticated && currentView === 'account') ensureQr(); }
   if (s.capabilities) { S.capabilities = s.capabilities; if (currentView === 'caps') renderCaps(); }
   if (s.stats) {
     document.getElementById('stMonitor').innerHTML = s.stats.monitored + '<em>/ ' + s.stats.total + '</em>';
@@ -1956,27 +1950,6 @@ document.getElementById('btnRefreshOrgs').addEventListener('click', function(){
 document.getElementById('btnAuthBrowser').addEventListener('click', function(){
   post('authOpenBrowser');
 });
-(function(){
-  var k = document.getElementById('inpAppKey');
-  var sec = document.getElementById('inpAppSecret');
-  try {
-    k.value = localStorage.getItem('dtm_appkey') || '';
-    sec.value = localStorage.getItem('dtm_appsecret') || '';
-  } catch(e) {}
-  document.getElementById('btnAppAuth').addEventListener('click', function(){
-    var ak = (k.value || '').trim(), sv = (sec.value || '').trim();
-    if (!ak || !sv) { toast('请先填 AppKey 和 AppSecret', true); return; }
-    if (!/^[A-Za-z0-9_\-]+$/.test(ak) || !/^[A-Za-z0-9_\-]+$/.test(sv)) { toast('AppKey / AppSecret 只能包含字母、数字、下划线和横线', true); return; }
-    try { localStorage.setItem('dtm_appkey', ak); localStorage.setItem('dtm_appsecret', sv); } catch(e) {}
-    addingOrg = true;
-    showLoginState({status:'starting'});
-    post('authLoginInWindow', {clientId: ak, clientSecret: sv});
-    toast('正在用企业应用发起授权，请在弹出的窗口里扫码并选择你的企业');
-  });
-  document.getElementById('btnAppOpen').addEventListener('click', function(){
-    post('openUrl', {url: 'https://open-dev.dingtalk.com/fe/app'});
-  });
-})();
 document.getElementById('btnClearLocal').addEventListener('click', function(){
   confirmBox('清空本地数据', '将删除本机保存的监测对象列表、会话读取进度和缓存的账户名，等于把残留信息彻底清掉。确定继续吗？', '清空', function(){
     post('authLogout');

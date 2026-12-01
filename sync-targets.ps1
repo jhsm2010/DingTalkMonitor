@@ -18,7 +18,11 @@ foreach ($t in $oldTargets) {
     $pr = $null
     if ($t.PSObject.Properties.Name -contains 'print') { $pr = [bool]$t.print }
     else { $pr = [bool]$t.monitor }
-    $flags[$t.id] = @{ monitor = [bool]$t.monitor; popup = [bool]$t.popup; print = $pr; userSet = [bool]$t.userSet; profile = $t.profile; corp = $t.corp }
+    $dl = $false
+    if ($t.PSObject.Properties.Name -contains 'download') { $dl = [bool]$t.download }
+    $rec0 = @{ monitor = [bool]$t.monitor; popup = [bool]$t.popup; print = $pr; download = $dl; userSet = [bool]$t.userSet; profile = $t.profile; corp = $t.corp }
+    $flags[$t.id] = $rec0
+    if ($t.profile) { $flags[[string]$t.profile + '::' + $t.id] = $rec0 }
 }
 
 # Checked state remembered across logout / re-login / account switch.
@@ -113,13 +117,20 @@ foreach ($item in $list) {
     elseif ($memory.ContainsKey($item.id)) { $rec = $memory[$item.id] }
 
     $m = $true; $p = $false; $pr = $false; $dl = $false; $usr = $false
-    if ($rec) {
+    $ui = $null
+    if ($flags.ContainsKey($key)) { $ui = $flags[$key] }
+    elseif ($flags.ContainsKey($item.id)) { $ui = $flags[$item.id] }
+    # The checkboxes the user last touched live in settings.targets, so they win over the older
+    # remembered copy. Reading memory first made the two files fight and flip flags forever.
+    if ($ui -and $ui.userSet) {
+        $m = [bool]$ui.monitor; $p = [bool]$ui.popup; $pr = [bool]$ui.print; $dl = [bool]$ui.download; $usr = $true
+    } elseif ($rec) {
         $m = [bool]$rec.monitor; $p = [bool]$rec.popup; $pr = [bool]$rec.print
         if ($rec.PSObject.Properties.Name -contains 'download') { $dl = [bool]$rec.download }
         $usr = $true
-    } elseif ($flags.ContainsKey($item.id)) {
-        $p = $flags[$item.id].popup; $pr = $flags[$item.id].print; $usr = $flags[$item.id].userSet
-        if ($usr) { $m = $flags[$item.id].monitor } else { $m = $true }
+    } elseif ($ui) {
+        $p = $ui.popup; $pr = $ui.print; $dl = $ui.download; $usr = $ui.userSet
+        if ($usr) { $m = $ui.monitor } else { $m = $true }
     }
     $out += [pscustomobject]@{ id=$item.id; name=$item.name; kind=$item.kind; memberCount=$item.memberCount; profile=$item.profile; corp=$item.corp; monitor=$m; popup=$p; print=$pr; download=$dl; userSet=$usr }
 }

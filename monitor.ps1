@@ -49,7 +49,7 @@ function Get-ArchiveDir($root, $settings, $conversation, $day, $org) {
     if (-not $safeConv) { $safeConv = '未命名会话' }
     $parent = Join-Path $root $safeAcct
     $safeOrg = ([string]$org -replace '[\\/:*?"<>|]', '_').Trim()
-    if ($safeOrg) { $parent = Join-Path $parent $safeOrg }
+    if ($safeOrg -and $safeOrg -ne $safeConv) { $parent = Join-Path $parent $safeOrg }
     $dir = Join-Path (Join-Path $parent $safeConv) $day
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     return $dir

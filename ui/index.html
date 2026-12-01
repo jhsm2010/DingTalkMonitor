@@ -1541,6 +1541,7 @@ function toggleOrg(i){
 /* ================= 登录二维码 ================= */
 var loginTimer = null;
 var qrRequested = false;
+var addingOrg = false;
 
 function ensureQr(){
   // Not signed in? Ask the host for a scan code right away - no button press needed.
@@ -1551,8 +1552,10 @@ function ensureQr(){
 }
 
 function showLoginState(st){
-  if (st.status === 'success') qrRequested = false;
-  if (S.auth && S.auth.authenticated) return;
+  if (st.status === 'success') { qrRequested = false; addingOrg = false; }
+  if (st.status === 'failed') addingOrg = false;
+  // While already signed in the QR panel stays hidden - unless the user is adding another org.
+  if (S.auth && S.auth.authenticated && !addingOrg) return;
   var img = document.getElementById('qrImg');
   var code = document.getElementById('qrCode');
   var tip = document.getElementById('qrTip');
@@ -1895,6 +1898,7 @@ document.getElementById('btnInWindow').addEventListener('click', function(){
 document.getElementById('btnRefreshAuth').addEventListener('click', function(){ post('authQuery'); });
 document.getElementById('btnAddOrg').addEventListener('click', function(){
   // One scan authorizes one organization; switching org happens inside DingTalk's own page.
+  addingOrg = true;
   showLoginState({status:'starting'});
   post('authLoginInWindow');
   toast('请在弹出的窗口里扫码；若账号属于多个组织，先切换到要授权的那个组织');

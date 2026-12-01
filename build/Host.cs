@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.3.1";
+    const string Version = "1.3.2";
     const string GuardTaskName = "DingTalkMonitorGuard";
 
     static string baseDir;
@@ -1453,32 +1453,30 @@ static class Program
             // exactly which one was added (or warn that DingTalk stayed on the same org).
             System.Collections.Generic.List<string> orgsBefore = OrgNames();
 
-            ProcessStartInfo psi = new ProcessStartInfo(ResolveDws(), "auth login --device --no-browser");
+            // dws reports refusals on stderr and then exits with a non-zero code. Pipes can lose
+            // that text when the process dies, so the child writes everything to a file instead.
+            string authLogPath = Path.Combine(Path.GetDirectoryName(hostLog), "auth.log");
+            try { if (File.Exists(authLogPath)) File.Delete(authLogPath); } catch { }
+
+            // The poller is paused while authorizing so dws never holds two writers at once.
+            StopChild();
+
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe",
+                "/c \"\"" + ResolveDws() + "\" auth login --device --no-browser > \"" + authLogPath + "\" 2>&1\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = new UTF8Encoding(false);
-            psi.StandardErrorEncoding = new UTF8Encoding(false);
             psi.WorkingDirectory = baseDir;
 
             loginProc = new Process();
             loginProc.StartInfo = psi;
-            loginProc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
-            {
-                if (string.IsNullOrEmpty(e.Data)) return;
-                HandleLoginLine(StripAnsi(e.Data));
-            };
-            loginProc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
-            {
-                if (string.IsNullOrEmpty(e.Data)) return;
-                HandleLoginLine(StripAnsi(e.Data));
-            };
             loginProc.EnableRaisingEvents = true;
             loginProc.Exited += delegate
             {
                 try
                 {
+                    StopAuthLogTail();
+                    // one last read so the final error line is not lost
+                    TailAuthLog(authLogPath, true);
                     int code = -1;
                     try { code = loginProc.ExitCode; } catch { }
                     Log("device login exited with " + code);
@@ -1508,14 +1506,18 @@ static class Program
                     }
                     else
                     {
-                        PushLoginState("failed", null, null, 0, "登录未完成或已取消");
+                        string reason = FailureReason(loginBuffer);
+                        Log("device login failed: " + reason.Replace("\n", " | "));
+                        PushLoginState("failed", null, null, 0, reason);
+                        Toast("授权没完成：" + reason, true);
+                        RestartChild();
                     }
                 }
                 catch (Exception ex) { Log("login exited handler failed: " + ex.Message); }
             };
             loginProc.Start();
-            loginProc.BeginOutputReadLine();
-            loginProc.BeginErrorReadLine();
+            authLinesSeen = 0;
+            StartAuthLogTail(authLogPath);
             Log("device login started");
         }
         catch (Exception ex)
@@ -1531,6 +1533,62 @@ static class Program
     }
 
     static int loginLineCount;
+
+    static System.Threading.Timer authTailTimer;
+    static int authLinesSeen;
+
+    static void StartAuthLogTail(string path)
+    {
+        StopAuthLogTail();
+        authTailTimer = new System.Threading.Timer(delegate { TailAuthLog(path, false); }, null, 500, 500);
+    }
+
+    static void StopAuthLogTail()
+    {
+        try { if (authTailTimer != null) { authTailTimer.Dispose(); authTailTimer = null; } } catch { }
+    }
+
+    // Reads new complete lines from the child's redirected output file.
+    static void TailAuthLog(string path, bool flush)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            string all;
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                all = sr.ReadToEnd();
+            if (all.Length == 0) return;
+            string norm = all.Replace("\r", "");
+            string[] parts = norm.Split('\n');
+            int complete = all.EndsWith("\n") ? parts.Length - 1 : parts.Length - 1;
+            if (flush && all.EndsWith("\n") == false) complete = parts.Length;
+            for (int i = authLinesSeen; i < complete && i < parts.Length; i++)
+            {
+                string line = parts[i].Trim();
+                if (line.Length > 0) HandleLoginLine(StripAnsi(line));
+            }
+            if (complete > authLinesSeen) authLinesSeen = complete;
+        }
+        catch { }
+    }
+
+    // Pulls the most useful line out of dws output to show the user why the grant failed.
+    static string FailureReason(string buffer)
+    {
+        if (string.IsNullOrEmpty(buffer)) return "未拿到授权结果，请再试一次";
+        string[] lines = buffer.Replace("\r", "").Split('\n');
+        string last = "";
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            string t = lines[i].Trim().Trim('●', '│', '╭', '╮', '╰', '╯', '─', ' ');
+            if (t.Length < 4) continue;
+            if (t.StartsWith("Step") || t.StartsWith("(polling") || t.Contains("polling ...")) continue;
+            last = t;
+            if (Regex.IsMatch(t, @"(?i)error|denied|invalid|expired|fail|not enabled|refus|拒绝|失败|未开通|无权限")) return t;
+        }
+        return string.IsNullOrEmpty(last) ? "未拿到授权结果，请再试一次" : last;
+    }
 
     static void HandleLoginLine(string line)
     {

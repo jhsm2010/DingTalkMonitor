@@ -17,8 +17,10 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program
 {
     const string AppTitle = "钉钉消息监测";
-    const string Version = "1.4.2";
+    const string Version = "1.4.3";
     const string GuardTaskName = "DingTalkMonitorGuard";
+    const string BootTaskName = "DingTalkMonitorBoot";
+    const string HostMutexName = "Global\\DingTalkMonitorHost";
 
     static string baseDir;
     static string scriptDir;
@@ -26,6 +28,7 @@ static class Program
     static Mutex appMutex;
     static EventWaitHandle showEvent;
     static bool stopping;
+    static Process childProc;
 
     static NotifyIcon tray;
     static Form mainForm;
@@ -56,8 +59,13 @@ static class Program
 
         if (args.Length > 0 && args[0].ToLower() == "stop") { StopHost(); return; }
 
+        // Boot mode: the machine has started but nobody has logged in yet, so there is no desktop
+        // to draw a window on. Watch, download and print in the background, then step aside the
+        // moment the tray app appears in a real session.
+        if (args.Length > 0 && args[0].ToLower() == "headless") { RunHeadless(args); return; }
+
         bool created;
-        appMutex = new Mutex(true, "Global\\DingTalkMonitorHost", out created);
+        appMutex = new Mutex(true, HostMutexName, out created);
         if (!created)
         {
             // Another copy is alive: ask it to show its window, then leave.
@@ -146,7 +154,9 @@ static class Program
     }
 
     // ---------- setup ----------
-    static void InitEnvironment()
+    static void InitEnvironment() { InitEnvironment(true); }
+
+    static void InitEnvironment(bool withUi)
     {
         string uiDir = Path.Combine(baseDir, "ui");
         Directory.CreateDirectory(uiDir);
@@ -185,25 +195,113 @@ static class Program
         string loader = Path.Combine(baseDir, "bin", "WebView2Loader.dll");
         byte[] ld = ReadResource("WebView2Loader.dll");
         if (ld != null) { try { File.WriteAllBytes(loader, ld); } catch { } }
-        try { SetDllDirectory(Path.Combine(baseDir, "bin")); } catch { }
-        try
+        if (withUi)
         {
-            IntPtr h = LoadLibrary(loader);
-            Log("webview loader handle=" + h.ToInt64());
-        }
-        catch (Exception ex) { Log("load library failed: " + ex.Message); }
+            // WebView2 cannot come up without an interactive desktop, so boot mode stops here.
+            try { SetDllDirectory(Path.Combine(baseDir, "bin")); } catch { }
+            try
+            {
+                IntPtr h = LoadLibrary(loader);
+                Log("webview loader handle=" + h.ToInt64());
+            }
+            catch (Exception ex) { Log("load library failed: " + ex.Message); }
 
-        try
-        {
-            Assembly.LoadFrom(Path.Combine(baseDir, "bin", "Microsoft.Web.WebView2.Core.dll"));
-            Assembly.LoadFrom(Path.Combine(baseDir, "bin", "Microsoft.Web.WebView2.WinForms.dll"));
-            Log("webview assemblies preloaded");
+            try
+            {
+                Assembly.LoadFrom(Path.Combine(baseDir, "bin", "Microsoft.Web.WebView2.Core.dll"));
+                Assembly.LoadFrom(Path.Combine(baseDir, "bin", "Microsoft.Web.WebView2.WinForms.dll"));
+                Log("webview assemblies preloaded");
+            }
+            catch (Exception ex) { Log("webview preload failed: " + ex.Message); }
         }
-        catch (Exception ex) { Log("webview preload failed: " + ex.Message); }
 
         EnsureSettings();
-        Log("host started, version " + Version);
-        StartChild();
+        Log((withUi ? "host started, version " : "headless started, version ") + Version);
+        if (withUi) StartChild();
+    }
+
+    // Boot mode: no window, no tray, no WebView2 - just keep the monitor child alive so files keep
+    // being downloaded and printed while the PC sits at the logon screen. As soon as the tray app
+    // starts in a user session it owns the work, so this one kills its child and exits rather than
+    // double-printing.
+    static Mutex headlessMutex;
+
+    // A live boot instance holds this named mutex, so the tray app can tell the user whether the
+    // background half is actually running right now.
+    static bool HeadlessRunning
+    {
+        get
+        {
+            try { using (Mutex m = Mutex.OpenExisting("Global\\DingTalkMonitorHeadless")) { } return true; }
+            catch { return false; }
+        }
+    }
+
+    static void RunHeadless(string[] args)
+    {
+        // The boot task hands over both paths, because a task token may not resolve them itself.
+        if (args.Length > 1 && Directory.Exists(args[1]))
+        {
+            baseDir = args[1];
+            scriptDir = Path.Combine(baseDir, "scripts");
+            hostLog = Path.Combine(baseDir, "host.log");
+        }
+        if (args.Length > 2 && Directory.Exists(args[2]))
+        {
+            try
+            {
+                Environment.SetEnvironmentVariable("USERPROFILE", args[2]);
+                Environment.SetEnvironmentVariable("HOMEDRIVE", Path.GetPathRoot(args[2]).TrimEnd('\\'));
+                Environment.SetEnvironmentVariable("HOMEPATH", args[2].Substring(Path.GetPathRoot(args[2]).Length - 1));
+                Environment.SetEnvironmentVariable("APPDATA", Path.Combine(args[2], "AppData", "Roaming"));
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(args[2], "AppData", "Local"));
+            }
+            catch (Exception ex) { Log("headless env: " + ex.Message); }
+        }
+        Log("headless pid=" + Process.GetCurrentProcess().Id + " session=" + Process.GetCurrentProcess().SessionId);
+        bool createdHeadless;
+        headlessMutex = new Mutex(true, "Global\\DingTalkMonitorHeadless", out createdHeadless);
+        if (!createdHeadless) { Log("headless already running, exit"); return; }
+        InitEnvironment(false);
+        Thread exitWatch = new Thread(delegate()
+        {
+            while (true)
+            {
+                Thread.Sleep(10000);
+                bool trayAlive = false;
+                try
+                {
+                    using (Mutex m = Mutex.OpenExisting(HostMutexName)) { trayAlive = true; }
+                }
+                catch (WaitHandleCannotBeOpenedException) { }
+                catch (Exception ex) { Log("headless watch: " + ex.Message); }
+
+                if (trayAlive)
+                {
+                    Log("headless handing over to tray app");
+                    try
+                    {
+                        // Only stop our own child: the tray app already started a fresh monitor,
+                        // and killing every monitor.ps1 would take that one down too.
+                        if (childProc != null && !childProc.HasExited) childProc.Kill();
+                    }
+                    catch { }
+                    Environment.Exit(0);
+                }
+                try
+                {
+                    if (childProc == null || childProc.HasExited)
+                    {
+                        Log("headless child gone, restarting");
+                        StartChild();
+                    }
+                }
+                catch (Exception ex) { Log("headless restart: " + ex.Message); }
+            }
+        });
+        exitWatch.IsBackground = true;
+        exitWatch.Start();
+        Thread.Sleep(Timeout.Infinite);
     }
 
     static void EnsureSettings()
@@ -250,6 +348,7 @@ static class Program
             string path = Environment.GetEnvironmentVariable("PATH");
             psi.EnvironmentVariables["PATH"] = Path.Combine(baseDir, "bin") + ";" + path;
             Process p = Process.Start(psi);
+            childProc = p;
             Log("monitor started, pid=" + p.Id);
         }
         catch (Exception ex) { Log("monitor start failed: " + ex.Message); }
@@ -683,6 +782,10 @@ static class Program
         Dictionary<string, object> guard = new Dictionary<string, object>();
         guard["installed"] = GuardTaskExists();
         st["guard"] = guard;
+        Dictionary<string, object> boot = new Dictionary<string, object>();
+        boot["installed"] = BootTaskExists();
+        boot["running"] = HeadlessRunning;
+        st["boot"] = boot;
         st["auth"] = ReadAuthState();
 
         List<object> targets = new List<object>();
@@ -886,6 +989,28 @@ static class Program
                         {
                             PushState();
                             Toast(ok ? "守护任务已卸载" : "卸载失败，请确认系统授权窗口已点「是」", !ok);
+                        });
+                    });
+                    break;
+                case "bootInstall":
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        bool ok = InstallBootTask();
+                        if (mainForm != null) mainForm.BeginInvoke((MethodInvoker)delegate
+                        {
+                            PushState();
+                            Toast(ok ? "已设置开机即运行（不登录也会监测）" : "安装失败，请确认系统授权窗口已点「是」", !ok);
+                        });
+                    });
+                    break;
+                case "bootRemove":
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        bool ok = RemoveBootTask();
+                        if (mainForm != null) mainForm.BeginInvoke((MethodInvoker)delegate
+                        {
+                            PushState();
+                            Toast(ok ? "已取消开机即运行" : "卸载失败，请确认系统授权窗口已点「是」", !ok);
                         });
                     });
                     break;
@@ -1293,6 +1418,102 @@ static class Program
             return gone;
         }
         catch (Exception ex) { Log("guard remove failed: " + ex.Message); return false; }
+    }
+
+    // ---------- boot task (runs before anyone logs in) ----------
+    static string BootFlagPath() { return Path.Combine(baseDir, "boot.installed"); }
+
+    static bool QueryTask(string name)
+    {
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe", "/query /tn \"" + name + "\"");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            Process p = Process.Start(psi);
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit(15000);
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    static bool BootTaskExists()
+    {
+        if (QueryTask(BootTaskName)) return true;
+        try { return File.Exists(BootFlagPath()); }
+        catch { return false; }
+    }
+
+    static string XmlEscape(string s) { return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;"); }
+
+    // LogonType S4U means "run whether the user is logged on or not" without storing a password.
+    // The data directory and profile root are passed as arguments because a token without an
+    // interactive logon may not resolve %LOCALAPPDATA% / %USERPROFILE% on its own.
+    static bool InstallBootTask()
+    {
+        string user = Environment.UserDomainName + "\\" + Environment.UserName;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string xml =
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+            "  <RegistrationInfo><Description>Start DingTalkMonitor's background monitor at boot, before anyone logs in.</Description></RegistrationInfo>\r\n" +
+            "  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT30S</Delay></BootTrigger></Triggers>\r\n" +
+            "  <Principals><Principal id=\"Author\"><UserId>" + XmlEscape(user) + "</UserId><LogonType>S4U</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n" +
+            "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled></Settings>\r\n" +
+            "  <Actions Context=\"Author\"><Exec><Command>" + XmlEscape(Path.Combine(Environment.SystemDirectory, "cmd.exe")) + "</Command><Arguments>/c &quot;&quot;" + XmlEscape(Application.ExecutablePath) + "&quot; headless &quot;" + XmlEscape(baseDir) + "&quot; &quot;" + XmlEscape(profile) + "&quot;&quot;</Arguments><WorkingDirectory>" + XmlEscape(Path.GetDirectoryName(Application.ExecutablePath)) + "</WorkingDirectory></Exec></Actions>\r\n" +
+            "</Task>\r\n";
+
+        string tmp = Path.Combine(Path.GetTempPath(), "dingtalk-monitor-boot.xml");
+        try { File.WriteAllText(tmp, xml, new UnicodeEncoding(false, true)); }
+        catch (Exception ex) { Log("boot xml write failed: " + ex.Message); return false; }
+
+        string outFile = Path.Combine(Path.GetTempPath(), "dingtalk-monitor-boot.out");
+        try { File.Delete(outFile); } catch { }
+        try
+        {
+            // schtasks' own output is captured so a failure leaves a readable reason in host.log.
+            string inner = "schtasks.exe /create /tn \"" + BootTaskName + "\" /xml \"" + tmp + "\" /f > \"" + outFile + "\" 2>&1";
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c " + inner);
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
+            Process p = Process.Start(psi);
+            if (p == null) return false;
+            p.WaitForExit(180000);
+            Thread.Sleep(1200);
+            bool ok = QueryTask(BootTaskName);
+            if (ok) { try { File.WriteAllText(BootFlagPath(), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")); } catch { } }
+            string detail = "";
+            try { if (File.Exists(outFile)) detail = File.ReadAllText(outFile).Trim().Replace("\r\n", " | "); } catch { }
+            Log("boot install exit=" + p.ExitCode + " ok=" + ok + (detail.Length > 0 ? " :: " + detail : ""));
+            return ok;
+        }
+        catch (Exception ex) { Log("boot install failed: " + ex.Message); return false; }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
+    static bool RemoveBootTask()
+    {
+        try
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe", "/delete /tn \"" + BootTaskName + "\" /f");
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
+            Process p = Process.Start(psi);
+            if (p == null) return false;
+            p.WaitForExit(90000);
+            Thread.Sleep(800);
+            bool gone = p.ExitCode == 0 || !QueryTask(BootTaskName);
+            if (gone) { try { File.Delete(BootFlagPath()); } catch { } }
+            Log("boot remove exit=" + p.ExitCode + " gone=" + gone);
+            return gone;
+        }
+        catch (Exception ex) { Log("boot remove failed: " + ex.Message); return false; }
     }
 
     // ---------- dws ----------
